@@ -3,7 +3,6 @@ import TunerCore
 
 struct BottomStagGuide: View {
     @Environment(\.stagAppearance) private var appearance
-    let hasSignal: Bool
     let tuned: Bool
     @State private var photos: BeetlePhotos?
 
@@ -12,7 +11,7 @@ struct BottomStagGuide: View {
             .overlay {
                 // Each prepared set is internally coherent; keep the last one until the next is ready.
                 if let photos {
-                    StagArtwork(photos: photos, hasSignal: hasSignal, tuned: tuned)
+                    StagArtwork(photos: photos, tuned: tuned)
                 }
             }
             .allowsHitTesting(false)
@@ -28,7 +27,6 @@ struct BottomStagGuide: View {
 private struct StagArtwork: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let photos: BeetlePhotos
-    let hasSignal: Bool
     let tuned: Bool
 
     private var clasp: Double {
@@ -82,21 +80,20 @@ private struct StagArtwork: View {
                 reduceMotion ? nil : .timingCurve(0.82, 0.0, 0.16, 1.0, duration: 0.10),
                 value: clasp
             )
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: hasSignal)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder
+    /// The glow photograph is a faint violet haze; rotating its hue keeps that
+    /// softness and alpha for every beetle instead of flooding it with the accent.
     private func glow(size: CGSize) -> some View {
-        let image = Image(uiImage: photos.glow).resizable().scaledToFill()
-            .frame(width: size.width, height: size.height).clipped()
-        if photos.appearance.beetle == .classic {
-            image
-        } else {
-            photos.appearance.accent.mask(image.luminanceToAlpha())
-        }
+        Image(uiImage: photos.glow)
+            .resizable()
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .hueRotation(.degrees(photos.appearance.glowHueShift))
     }
 
     private func photographicMandible(mirrored: Bool, size: CGSize) -> some View {
@@ -107,7 +104,6 @@ private struct StagArtwork: View {
             .frame(width: size.width, height: size.height)
             .clipped()
             .scaleEffect(x: mirrored ? -1 : 1, y: 1)
-            .opacity(hasSignal ? 0.96 : 0.5)
     }
 }
 

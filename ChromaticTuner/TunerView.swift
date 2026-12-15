@@ -471,7 +471,7 @@ private struct PitchWheelView: View {
                 // The photographic beetle sits above the complete note layer.
                 // Resolve ownership first so launch decodes only the equipped artwork.
                 if artworkReady {
-                    BottomStagGuide(hasSignal: cents != nil, tuned: isTuned)
+                    BottomStagGuide(tuned: isTuned)
                 }
                 centerGuide(size: size, cents: cents, tuned: isTuned)
             }

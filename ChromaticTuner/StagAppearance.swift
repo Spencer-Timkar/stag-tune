@@ -28,6 +28,16 @@ struct StagAppearance: Equatable, Sendable {
         }
     }
 
+    /// Rotates the violet (273°) tuned glow to this beetle's accent hue.
+    var glowHueShift: Double {
+        switch beetle {
+        case .classic: 0
+        case .jade: -116
+        case .ember: 105
+        case .glacier: -73
+        }
+    }
+
     var gradient: LinearGradient {
         LinearGradient(colors: [background, middle, background], startPoint: .top, endPoint: .bottom)
     }
