@@ -1,0 +1,416 @@
+import StoreKit
+import SwiftUI
+import TunerCore
+import UIKit
+
+/// Beetle-first wardrobe: the live beetle fills the top of the screen, and a
+/// curved dial of items underneath previews whichever item is centred.
+struct CollectionView: View {
+    @Environment(\.stagAppearance) private var equipped
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var purchases: PurchaseManager
+    @Binding var equippedBeetle: String
+    @Binding var equippedAccessory: String
+    @State private var beetle = Beetle.classic
+    @State private var accessory: Accessory?
+    @State private var category = Category.beetles
+    @State private var centered: Item?
+    @State private var tuned = false
+    @State private var confirmation: Accessory?
+    @State private var initialized = false
+
+    private static let medallion: CGFloat = 80
+
+    enum Category: Hashable {
+        case beetles, slot(CosmeticSlot)
+
+        static let all = [Category.beetles] + CosmeticSlot.allCases.map(Category.slot)
+
+        var title: String {
+            switch self {
+            case .beetles: "Beetles"
+            case .slot(.hat): "Hats"
+            }
+        }
+
+        var items: [Item] {
+            switch self {
+            case .beetles: Beetle.allCases.map(Item.beetle)
+            case .slot(let slot):
+                [Item.accessory(slot, nil)] + Accessory.allCases.filter { $0.slot == slot }.map { Item.accessory(slot, $0) }
+            }
+        }
+    }
+
+    enum Item: Hashable {
+        case beetle(Beetle), accessory(CosmeticSlot, Accessory?)
+
+        var name: String {
+            switch self {
+            case .beetle(let value): value.rawValue.capitalized
+            case .accessory(_, let value): value?.name ?? "None"
+            }
+        }
+
+        var productID: String? {
+            switch self {
+            case .beetle(let value): value.productID
+            case .accessory(_, let value): value?.productID
+            }
+        }
+
+        var asset: String? {
+            switch self {
+            case .beetle(let value): value.rawValue
+            case .accessory(_, let value): value?.rawValue
+            }
+        }
+
+        var hasArt: Bool {
+            guard let asset else { return true }
+            let layers: [String]
+            switch self {
+            case .beetle(.classic): layers = ["StagBody-v2", "StagMandible-v2"]
+            case .beetle: layers = [asset + "-body", asset + "-jaw"]
+            case .accessory: layers = [asset + "-accessory"]
+            }
+            return (layers + [asset + "-thumb"]).allSatisfy { Bundle.main.url(forResource: $0, withExtension: "png") != nil }
+        }
+    }
+
+    private static let thumbnails: [Item: UIImage] = Dictionary(uniqueKeysWithValues: Category.all.flatMap(\.items).compactMap { item in
+        guard let asset = item.asset,
+              let path = Bundle.main.path(forResource: asset + "-thumb", ofType: "png"),
+              let image = UIImage(contentsOfFile: path) else { return nil }
+        return (item, image)
+    })
+
+    private var preview: StagAppearance { StagAppearance(beetle: beetle, accessory: accessory) }
+    private var selected: Item { centered ?? current(in: category) }
+
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                hero
+                    // The dial and its controls need about 360 pt; the beetle takes the rest.
+                    .frame(height: max(220, min(geometry.size.height * 0.52, geometry.size.height - 360)))
+                categoryPicker
+                    .padding(.top, 6)
+                dial(width: geometry.size.width)
+                details
+                    .padding(.horizontal, 20)
+                Spacer(minLength: 0)
+            }
+        }
+        .background(preview.gradient.ignoresSafeArea())
+        .foregroundStyle(preview.text)
+        .tint(preview.accentText)
+        .navigationTitle("Collection")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .onAppear {
+            guard !initialized else { return }
+            initialized = true
+            beetle = equipped.beetle
+            accessory = equipped.accessory
+            if purchases.gift == .available, let first = CosmeticSlot.allCases.first {
+                category = .slot(first)
+            }
+            centered = current(in: category)
+        }
+        .onChange(of: category) { _, newCategory in
+            centered = current(in: newCategory)
+        }
+        .onChange(of: centered) { _, item in
+            switch item {
+            case .beetle(let value): beetle = value
+            case .accessory(_, let value): accessory = value
+            case nil: break
+            }
+        }
+        .sensoryFeedback(.selection, trigger: centered)
+        .task { await purchases.refreshStoreState() }
+        .alert("Claim \(confirmation?.name ?? "")?", isPresented: Binding(
+            get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
+        ), presenting: confirmation) { hat in
+            Button("Claim free") { Task { await purchases.claim(hat) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { hat in
+            Text("\(hat.name) will be your one included accessory for this iCloud account. This choice cannot be changed.")
+        }
+    }
+
+    // MARK: Beetle
+
+    private var hero: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { tuned.toggle() }
+        } label: {
+            GeometryReader { geometry in
+                // Same renderer as the tuner, drawn larger and cropped to the head and jaws.
+                BottomStagGuide(tuned: tuned)
+                    .frame(width: geometry.size.height * 1.16, height: geometry.size.height * 2.1)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                    .offset(y: -geometry.size.height * 1.0)
+            }
+            .clipped()
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .overlay(alignment: .top) {
+                Label(tuned ? "Tap to release" : "Tap the beetle to tune", systemImage: tuned ? "tuningfork" : "hand.tap")
+                    .font(.caption.weight(.semibold))
+                    .textCase(.uppercase)
+                    .tracking(1.2)
+                    .foregroundStyle(tuned ? preview.accentText : preview.text.opacity(0.7))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(preview.background.opacity(0.72), in: Capsule())
+                    .padding(.top, 4)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .environment(\.stagAppearance, preview)
+        .accessibilityLabel("\(preview.beetle.rawValue.capitalized) beetle\(preview.accessory.map { " with \($0.name)" } ?? "")")
+        .accessibilityValue(tuned ? "Showing tuned" : "Showing untuned")
+        .accessibilityHint("Toggles the tuned preview")
+        .sensoryFeedback(.impact(weight: .medium), trigger: tuned)
+    }
+
+    // MARK: Dial
+
+    private var categoryPicker: some View {
+        HStack(spacing: 8) {
+            ForEach(Category.all, id: \.self) { item in
+                Button {
+                    category = item
+                } label: {
+                    Text(item.title)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 44)
+                        .foregroundStyle(category == item ? preview.buttonText : preview.text.opacity(0.78))
+                        .background(category == item ? preview.accent : preview.text.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(category == item ? .isSelected : [])
+            }
+        }
+    }
+
+    private func dial(width: CGFloat) -> some View {
+        let size = Self.medallion
+        let curve = !reduceMotion
+        return ZStack {
+            // The track the medallions ride on, a slice of a large circle.
+            Circle()
+                .stroke(preview.accent.opacity(0.3), lineWidth: 1)
+                .frame(width: width * 2.4, height: width * 2.4)
+                .offset(y: width * 1.2 + 8 + size / 2)
+                .frame(width: width, height: 128, alignment: .top)
+                .clipped()
+                .accessibilityHidden(true)
+
+            ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 24) {
+                    ForEach(category.items, id: \.self) { item in
+                        medallion(item, size: size)
+                            .id(item)
+                            .visualEffect { content, proxy in
+                                // -1 at the left edge, 0 centred, 1 at the right edge. The dial
+                                // spans the screen, so global midX is its own coordinate.
+                                let offset = (proxy.frame(in: .global).midX - width / 2) / (width / 2)
+                                let distance = min(abs(offset), 1.4)
+                                // Follow the track: a circle of radius 1.2 × width.
+                                let drop = 1.2 * width - (pow(1.2 * width, 2) - pow(offset * width / 2, 2)).squareRoot()
+                                return content
+                                    .scaleEffect(curve ? 1 - distance * 0.28 : 1)
+                                    .offset(y: curve ? drop : 0)
+                                    .rotationEffect(.degrees(curve ? offset * 16 : 0))
+                                    .opacity(max(0, 1 - distance * 0.6))
+                            }
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.vertical, 8)
+            }
+            .contentMargins(.horizontal, (width - size) / 2, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $centered, anchor: .center)
+            // scrollPosition does not move a scroll view that has not laid out yet,
+            // so bring the current item to the centre whenever the list changes.
+            .task(id: initialized) {
+                // Content margins apply after the first layout pass; scroll once they have.
+                try? await Task.sleep(for: .milliseconds(50))
+                reader.scrollTo(selected, anchor: .center)
+            }
+            .onChange(of: category) { reader.scrollTo(current(in: category), anchor: .center) }
+            }
+        }
+        .frame(height: 128)
+    }
+
+    private func medallion(_ item: Item, size: CGFloat) -> some View {
+        let isCentered = item == selected
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy) { centered = item }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(preview.text.opacity(isCentered ? 0.12 : 0.06))
+                Group {
+                    if let image = Self.thumbnails[item] {
+                        Image(uiImage: image).resizable().scaledToFit().padding(8)
+                    } else {
+                        Image(systemName: "nosign").font(.title2)
+                    }
+                }
+                .opacity(item.hasArt ? 1 : 0.35)
+                Circle()
+                    .strokeBorder(isCentered ? preview.accent : preview.text.opacity(0.16), lineWidth: isCentered ? 2.5 : 1)
+                if isEquipped(item) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(preview.accent, preview.background)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .accessibilityHidden(true)
+                } else if !owned(item) {
+                    Image(systemName: "lock.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(preview.text.opacity(0.75))
+                        .padding(5)
+                        .background(preview.background, in: Circle())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.name)
+        .accessibilityValue(status(for: item))
+        .accessibilityAddTraits(isCentered ? .isSelected : [])
+    }
+
+    // MARK: Details
+
+    private var details: some View {
+        VStack(spacing: 6) {
+            Text(selected.name)
+                .font(.title2.weight(.semibold))
+            HStack(spacing: 6) {
+                if isEquipped(selected) { Image(systemName: "checkmark") }
+                Text(status(for: selected))
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(preview.accentText)
+            action(for: selected)
+                .padding(.top, 4)
+            HStack(spacing: 20) {
+                if purchases.productLoadComplete && purchases.products.count < CosmeticOwnership.productIDs.count {
+                    Button("Retry App Store") { Task { await purchases.refreshStoreState() } }
+                }
+                Button("Restore Purchases") { Task { await purchases.restorePurchases() } }
+                    .disabled(purchases.busy)
+            }
+            .font(.footnote.weight(.semibold))
+            .frame(minHeight: 44)
+            if let message = purchases.message {
+                Text(message)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(preview.text.opacity(0.75))
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func current(in category: Category) -> Item {
+        switch category {
+        case .beetles: .beetle(beetle)
+        case .slot(let slot): .accessory(slot, accessory?.slot == slot ? accessory : nil)
+        }
+    }
+
+    private func isEquipped(_ item: Item) -> Bool {
+        switch item {
+        case .beetle(let value): value == equipped.beetle
+        case .accessory(let slot, let value):
+            value == nil ? equipped.accessory?.slot != slot : value == equipped.accessory
+        }
+    }
+
+    private func owned(_ item: Item) -> Bool {
+        switch item {
+        case .beetle(let value): purchases.ownership.owns(value)
+        case .accessory(_, let value): value.map(purchases.ownership.owns) ?? true
+        }
+    }
+
+    private func status(for item: Item) -> String {
+        guard item.hasArt else { return "Unavailable" }
+        if isEquipped(item) { return "Equipped" }
+        if owned(item) { return "Owned" }
+        if case .accessory = item, !purchases.gift.permitsPayment {
+            switch purchases.gift {
+            case .available: return "Included with your Stag Pro"
+            case .unavailable: return "Check iCloud"
+            default: return "Checking…"
+            }
+        }
+        return item.productID.flatMap { purchases.products[$0]?.displayPrice } ?? (purchases.isLoadingProducts ? "Loading…" : "Unavailable")
+    }
+
+    @ViewBuilder private func action(for item: Item) -> some View {
+        if purchases.busy {
+            ProgressView().frame(minHeight: 50)
+        } else if !item.hasArt {
+            Text("Unavailable").frame(minHeight: 50)
+        } else if owned(item) {
+            if isEquipped(item) {
+                Text("Wearing now").font(.footnote).foregroundStyle(preview.text.opacity(0.7)).frame(minHeight: 50)
+            } else {
+                primary("Equip") {
+                    switch item {
+                    case .beetle(let value): equippedBeetle = value.rawValue
+                    case .accessory(_, let value): equippedAccessory = value?.rawValue ?? ""
+                    }
+                }
+            }
+        } else if case .accessory(_, let hat?) = item, !purchases.gift.permitsPayment {
+            switch purchases.gift {
+            case .available: primary("Claim free") { confirmation = hat }
+            case .unavailable:
+                VStack(spacing: 4) {
+                    Text("Sign in to iCloud or retry to check your included accessory")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                    Button("Retry") { Task { await purchases.refreshEntitlements() } }
+                        .frame(minHeight: 44)
+                }
+            default: ProgressView("Checking included accessory…").frame(minHeight: 50)
+            }
+        } else if let id = item.productID, let product = purchases.products[id] {
+            primary("Buy — \(product.displayPrice) · Includes Stag Pro") { Task { await purchases.purchase(id) } }
+        } else if purchases.isLoadingProducts {
+            ProgressView().frame(minHeight: 50)
+        } else {
+            Text("Unavailable").frame(minHeight: 50)
+        }
+    }
+
+    private func primary(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(preview.buttonText)
+                .background(preview.accent, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
