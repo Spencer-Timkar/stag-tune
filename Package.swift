@@ -10,7 +10,13 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v17)],
     products: [.library(name: "TunerCore", targets: ["TunerCore"])],
     targets: [
-        .target(name: "TunerCore"),
+        // Debug builds compile TunerCore optimized too. Unoptimized, one analysis
+        // takes about half of the 21 ms hop, so the analysis gate drops frames
+        // and a Debug run tracks differently from the shipped app.
+        .target(
+            name: "TunerCore",
+            swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]
+        ),
         .testTarget(name: "TunerCoreTests", dependencies: ["TunerCore"])
     ]
 )

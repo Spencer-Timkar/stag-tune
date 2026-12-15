@@ -19,8 +19,27 @@ public struct PhasePitchRefiner: Sendable {
     private var previousPhase: Double?
     private var previousReferenceFrequency: Double?
 
+    // The window length stays fixed and a held note keeps the same reference
+    // frequency, so the Hann window and the reference oscillator repeat from
+    // frame to frame. Each table is built with the original expression or
+    // recurrence in the original order, so the projection sums are unchanged.
+    private var hannWindow: [Double] = []
+    private var oscillatorKey: OscillatorKey?
+    private var oscillatorCosine: [Double] = []
+    private var oscillatorSine: [Double] = []
+
+    /// Bit patterns, so a cached oscillator is reused only for the exact inputs
+    /// that produced it.
+    private struct OscillatorKey: Equatable, Sendable {
+        let referenceFrequency: UInt64
+        let sampleRate: UInt64
+        let count: Int
+    }
+
     public init() {}
 
+    /// Clears the phase history. The window and oscillator tables depend only on
+    /// their keys, so they stay valid.
     public mutating func reset() {
         previousPhase = nil
         previousReferenceFrequency = nil
@@ -77,29 +96,61 @@ public struct PhasePitchRefiner: Sendable {
         )
     }
 
-    private func fundamentalPhase(
+    private mutating func fundamentalPhase(
         samples: [Float],
         sampleRate: Double,
         referenceFrequency: Double
     ) -> Double {
         let count = samples.count
-        let step = 2 * Double.pi * referenceFrequency / sampleRate
-        let stepCosine = cos(step)
-        let stepSine = sin(step)
-        var oscillatorCosine = 1.0
-        var oscillatorSine = 0.0
+        if hannWindow.count != count {
+            hannWindow = (0..<count).map { index in
+                0.5 - 0.5 * cos(2 * Double.pi * Double(index) / Double(count - 1))
+            }
+        }
+
+        let key = OscillatorKey(
+            referenceFrequency: referenceFrequency.bitPattern,
+            sampleRate: sampleRate.bitPattern,
+            count: count
+        )
+        if oscillatorKey != key {
+            let step = 2 * Double.pi * referenceFrequency / sampleRate
+            let stepCosine = cos(step)
+            let stepSine = sin(step)
+            if oscillatorCosine.count != count {
+                oscillatorCosine = [Double](repeating: 0, count: count)
+                oscillatorSine = [Double](repeating: 0, count: count)
+            }
+            oscillatorCosine.withUnsafeMutableBufferPointer { cosines in
+                oscillatorSine.withUnsafeMutableBufferPointer { sines in
+                    var cosine = 1.0
+                    var sine = 0.0
+                    for index in 0..<count {
+                        cosines[index] = cosine
+                        sines[index] = sine
+                        let nextCosine = cosine * stepCosine - sine * stepSine
+                        sine = sine * stepCosine + cosine * stepSine
+                        cosine = nextCosine
+                    }
+                }
+            }
+            oscillatorKey = key
+        }
+
         var real = 0.0
         var imaginary = 0.0
-
-        for index in 0..<count {
-            let window = 0.5 - 0.5 * cos(2 * Double.pi * Double(index) / Double(count - 1))
-            let sample = Double(samples[index]) * window
-            real += sample * oscillatorCosine
-            imaginary -= sample * oscillatorSine
-
-            let nextCosine = oscillatorCosine * stepCosine - oscillatorSine * stepSine
-            oscillatorSine = oscillatorSine * stepCosine + oscillatorCosine * stepSine
-            oscillatorCosine = nextCosine
+        samples.withUnsafeBufferPointer { samples in
+            hannWindow.withUnsafeBufferPointer { window in
+                oscillatorCosine.withUnsafeBufferPointer { cosine in
+                    oscillatorSine.withUnsafeBufferPointer { sine in
+                        for index in 0..<count {
+                            let sample = Double(samples[index]) * window[index]
+                            real += sample * cosine[index]
+                            imaginary -= sample * sine[index]
+                        }
+                    }
+                }
+            }
         }
         return atan2(imaginary, real)
     }
@@ -131,70 +182,139 @@ public struct PitchDetector: Sendable {
         // quadratic YIN workload by roughly 16x. This matters in unoptimized debug
         // builds and prevents microphone buffers from queuing behind analysis.
         let factor = 4
-        let reducedCount = input.count / factor
-        var samples = [Float]()
-        samples.reserveCapacity(reducedCount)
-        for index in 0..<reducedCount {
-            let start = index * factor
-            let average = (input[start] + input[start + 1] + input[start + 2] + input[start + 3]) / Float(factor)
-            samples.append(average)
-        }
+        let count = input.count / factor
         let effectiveSampleRate = sampleRate / Double(factor)
-        let mean = samples.reduce(0.0) { $0 + Double($1) } / Double(samples.count)
-        samples = samples.map { Float(Double($0) - mean) }
-        // Pre-emphasis reduces fan/handling rumble relative to string partials.
-        // Keep RMS on the unweighted signal so quiet-note sensitivity is unchanged.
-        // A gentle low-pass limits the extra weight given to pick transients and
-        // sharp upper partials. Both coefficients follow the actual sample rate.
-        let rms = sqrt(samples.reduce(0.0) { $0 + Double($1 * $1) } / Double(samples.count))
-        let original = samples
-        let emphasis = Float(exp(-2 * Double.pi * 80 / effectiveSampleRate))
-        let lowPass = Float(exp(-2 * Double.pi * 1_200 / effectiveSampleRate))
-        var filtered = (1 - emphasis) * original[0]
-        samples[0] = filtered
-        for index in 1..<samples.count {
-            let emphasized = original[index] - emphasis * original[index - 1]
-            filtered = lowPass * filtered + (1 - lowPass) * emphasized
-            samples[index] = filtered
-        }
-        guard rms >= silenceThreshold else { return nil }
-
-        let minimumLag = max(2, Int(effectiveSampleRate / maximumFrequency))
-        let maximumLag = min(samples.count / 2, Int(effectiveSampleRate / minimumFrequency))
-        guard maximumLag > minimumLag else { return nil }
-
-        var difference = [Double](repeating: 0, count: maximumLag + 1)
-        // Every lag contributes to cumulative normalization. Use equal-sized
-        // comparisons so longer periods do not win merely by comparing less audio.
-        for lag in 1...maximumLag {
+        return withUnsafeTemporaryAllocation(of: Float.self, capacity: count) { samples in
             var sum = 0.0
-            let limit = samples.count - maximumLag
+            input.withUnsafeBufferPointer { input in
+                for index in 0..<count {
+                    let start = index * factor
+                    let average = (input[start] + input[start + 1] + input[start + 2] + input[start + 3]) / Float(factor)
+                    samples[index] = average
+                    sum += Double(average)
+                }
+            }
+            let mean = sum / Double(count)
+            var energy = 0.0
+            for index in 0..<count {
+                let centered = Float(Double(samples[index]) - mean)
+                samples[index] = centered
+                energy += Double(centered * centered)
+            }
+            // Pre-emphasis reduces fan/handling rumble relative to string partials.
+            // Keep RMS on the unweighted signal so quiet-note sensitivity is unchanged.
+            // A gentle low-pass limits the extra weight given to pick transients and
+            // sharp upper partials. Both coefficients follow the actual sample rate.
+            // The filtered signal is only needed for a frame loud enough to analyze.
+            let rms = sqrt(energy / Double(count))
+            guard rms >= silenceThreshold else { return nil }
+
+            let emphasis = Float(exp(-2 * Double.pi * 80 / effectiveSampleRate))
+            let lowPass = Float(exp(-2 * Double.pi * 1_200 / effectiveSampleRate))
+            var previous = samples[0]
+            var filtered = (1 - emphasis) * previous
+            samples[0] = filtered
+            for index in 1..<count {
+                let current = samples[index]
+                let emphasized = current - emphasis * previous
+                filtered = lowPass * filtered + (1 - lowPass) * emphasized
+                samples[index] = filtered
+                previous = current
+            }
+
+            let minimumLag = max(2, Int(effectiveSampleRate / maximumFrequency))
+            let maximumLag = min(count / 2, Int(effectiveSampleRate / minimumFrequency))
+            guard maximumLag > minimumLag else { return nil }
+
+            return withUnsafeTemporaryAllocation(of: Double.self, capacity: maximumLag + 1) { normalized in
+                Self.writeDifferences(
+                    of: UnsafeBufferPointer(samples),
+                    maximumLag: maximumLag,
+                    into: normalized
+                )
+                // Cumulative mean normalization runs in place over the differences.
+                normalized[0] = 1
+                var runningSum = 0.0
+                for lag in 1...maximumLag {
+                    let difference = normalized[lag]
+                    runningSum += difference
+                    normalized[lag] = runningSum == 0 ? 1 : difference * Double(lag) / runningSum
+                }
+                return observation(
+                    normalized: UnsafeBufferPointer(normalized),
+                    minimumLag: minimumLag,
+                    maximumLag: maximumLag,
+                    effectiveSampleRate: effectiveSampleRate,
+                    rms: rms
+                )
+            }
+        }
+    }
+
+    /// Writes the YIN difference for lags 1...maximumLag into `difference`.
+    ///
+    /// Every lag contributes to cumulative normalization. Use equal-sized
+    /// comparisons so longer periods do not win merely by comparing less audio.
+    ///
+    /// Eight lags are accumulated together, one SIMD lane per lag, while the index
+    /// advances in its usual order. Each lane therefore performs exactly the scalar
+    /// sequence of Float subtraction, widening, squaring and Double addition for
+    /// its own lag, so every sum is unchanged; only independent lags run side by
+    /// side. The squares are exact (a widened Float squared fits in a Double), so
+    /// a fused multiply-add would round the same way.
+    private static func writeDifferences(
+        of samples: UnsafeBufferPointer<Float>,
+        maximumLag: Int,
+        into difference: UnsafeMutableBufferPointer<Double>
+    ) {
+        let base = samples.baseAddress!
+        let limit = samples.count - maximumLag
+        var lag = 1
+        // The widest load reads base[index + lag + 7] with index < limit and
+        // lag + 7 <= maximumLag, so it ends at or before the last sample.
+        while lag + 7 <= maximumLag {
+            var low = SIMD4<Double>(repeating: 0)
+            var high = SIMD4<Double>(repeating: 0)
             for index in 0..<limit {
-                let delta = Double(samples[index] - samples[index + lag])
+                let sample = SIMD4<Float>(repeating: base[index])
+                let lagged = UnsafeRawPointer(base + index + lag)
+                let lowDelta = SIMD4<Double>(sample - lagged.loadUnaligned(as: SIMD4<Float>.self))
+                let highDelta = SIMD4<Double>(sample - lagged.loadUnaligned(fromByteOffset: 16, as: SIMD4<Float>.self))
+                low += lowDelta * lowDelta
+                high += highDelta * highDelta
+            }
+            for lane in 0..<4 {
+                difference[lag + lane] = low[lane]
+                difference[lag + 4 + lane] = high[lane]
+            }
+            lag += 8
+        }
+        while lag <= maximumLag {
+            var sum = 0.0
+            for index in 0..<limit {
+                let delta = Double(base[index] - base[index + lag])
                 sum += delta * delta
             }
             difference[lag] = sum
+            lag += 1
         }
+    }
 
-        var normalized = [Double](repeating: 1, count: maximumLag + 1)
-        var runningSum = 0.0
-        if maximumLag >= 1 {
-            for lag in 1...maximumLag {
-                runningSum += difference[lag]
-                normalized[lag] = runningSum == 0 ? 1 : difference[lag] * Double(lag) / runningSum
-            }
-        }
-
+    private func observation(
+        normalized: UnsafeBufferPointer<Double>,
+        minimumLag: Int,
+        maximumLag: Int,
+        effectiveSampleRate: Double,
+        rms: Double
+    ) -> PitchObservation? {
         var candidate: Int?
-        if minimumLag <= maximumLag {
-            for lag in minimumLag...maximumLag where normalized[lag] < yinThreshold {
-                var valley = lag
-                while valley + 1 <= maximumLag && normalized[valley + 1] < normalized[valley] {
-                    valley += 1
-                }
-                candidate = valley
-                break
+        for lag in minimumLag...maximumLag where normalized[lag] < yinThreshold {
+            var valley = lag
+            while valley + 1 <= maximumLag && normalized[valley + 1] < normalized[valley] {
+                valley += 1
             }
+            candidate = valley
+            break
         }
 
         if candidate == nil {

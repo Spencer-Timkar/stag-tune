@@ -122,11 +122,10 @@ struct TunerView: View {
             enforceFreeDefaultsIfNeeded()
             engine.update(configuration: configuration)
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                engine.start()
-                Task { await purchases.refreshStoreState() }
-            }
+        .onChange(of: scenePhase, initial: true) { previous, phase in
+            guard phase == .active else { return }
+            if previous != phase { engine.start() }
+            Task { await purchases.refreshEntitlements() }
         }
         .sheet(isPresented: $showingSettings) {
             SettingsView(
@@ -450,7 +449,7 @@ private struct PitchWheelView: View {
                 }
 
                 // The photographic beetle sits above the complete note layer.
-                BottomStagGuide(cents: cents, tuned: isTuned)
+                BottomStagGuide(hasSignal: cents != nil, tuned: isTuned)
                 centerGuide(size: size, cents: cents, tuned: isTuned)
             }
         }
@@ -569,10 +568,27 @@ private struct NoteRow: View {
 }
 
 private struct BottomStagGuide: View {
-    let cents: Double?
+    let hasSignal: Bool
+    let tuned: Bool
+    @State private var photos: BeetlePhotos?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let photos {
+                    StagArtwork(photos: photos, hasSignal: hasSignal, tuned: tuned)
+                }
+            }
+            .allowsHitTesting(false)
+            .task { photos = await BeetlePhotos.prepared.value }
+    }
+}
+
+private struct StagArtwork: View {
+    let photos: BeetlePhotos
+    let hasSignal: Bool
     let tuned: Bool
 
-    private var hasSignal: Bool { cents != nil }
     private var clasp: Double {
         // Keep the mandibles completely still until the pitch enters the
         // accepted tuning window, then close them in one locking motion.
@@ -582,7 +598,7 @@ private struct BottomStagGuide: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
-                Image(uiImage: BeetlePhotos.glow)
+                Image(uiImage: photos.glow)
                     .resizable()
                     .interpolation(.medium)
                     .scaledToFill()
@@ -603,7 +619,7 @@ private struct BottomStagGuide: View {
                             anchor: UnitPoint(x: 0.51, y: 0.91)
                         )
 
-                    Image(uiImage: BeetlePhotos.body)
+                    Image(uiImage: photos.body)
                         .resizable()
                         .interpolation(.medium)
                         .scaledToFill()
@@ -625,7 +641,7 @@ private struct BottomStagGuide: View {
     }
 
     private func photographicMandible(mirrored: Bool, size: CGSize) -> some View {
-        Image(uiImage: BeetlePhotos.mandible)
+        Image(uiImage: photos.mandible)
             .resizable()
             .interpolation(.medium)
             .scaledToFill()
@@ -636,10 +652,19 @@ private struct BottomStagGuide: View {
     }
 }
 
-private enum BeetlePhotos {
-    static let body = load(name: "StagBody-v2")
-    static let mandible = load(name: "StagMandible-v2")
-    static let glow = load(name: "StagGlow")
+private struct BeetlePhotos: Sendable {
+    let body: UIImage
+    let mandible: UIImage
+    let glow: UIImage
+
+    // Decode once off the main thread. The wheel and controls can draw immediately.
+    static let prepared = Task.detached(priority: .userInitiated) {
+        BeetlePhotos(
+            body: load(name: "StagBody-v2"),
+            mandible: load(name: "StagMandible-v2"),
+            glow: load(name: "StagGlow")
+        )
+    }
 
     private static func load(name: String) -> UIImage {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
@@ -647,7 +672,7 @@ private enum BeetlePhotos {
             assertionFailure("Missing bundled beetle photograph: \(name).png")
             return UIImage()
         }
-        return image
+        return image.preparingForDisplay() ?? image
     }
 }
 

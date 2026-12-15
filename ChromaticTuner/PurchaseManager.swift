@@ -22,9 +22,6 @@ final class PurchaseManager: ObservableObject {
 
     init() {
         transactionListener = listenForTransactions()
-        Task {
-            await refreshStoreState()
-        }
     }
 
     deinit {
@@ -63,9 +60,7 @@ final class PurchaseManager: ObservableObject {
         }
     }
 
-    /// Refreshes both the user's entitlement and the App Store product metadata.
-    /// Call this when the app becomes active so TestFlight/App Store changes are
-    /// picked up without requiring the user to relaunch the app.
+    /// Only the purchase sheet needs product metadata and pricing.
     func refreshStoreState() async {
         await refreshEntitlements()
         await loadProducts()
@@ -120,7 +115,7 @@ final class PurchaseManager: ObservableObject {
         }
     }
 
-    private func refreshEntitlements() async {
+    func refreshEntitlements() async {
         var ownsPro = false
         for await result in Transaction.currentEntitlements {
             guard let transaction = try? verified(result) else { continue }

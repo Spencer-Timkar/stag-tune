@@ -23,11 +23,6 @@ private final class AnalysisGate: @unchecked Sendable {
     }
 }
 
-private struct AudioAnalysisFrame: Sendable {
-    let samples: [Float]
-    let advanceSamples: Int
-}
-
 private final class PitchAnalysisPipeline: @unchecked Sendable {
     private let lock = NSLock()
     private let detector = PitchDetector(silenceThreshold: 0.00075)
@@ -65,55 +60,6 @@ private final class PitchAnalysisPipeline: @unchecked Sendable {
     }
 }
 
-private final class OverlappingAudioWindow: @unchecked Sendable {
-    private let lock = NSLock()
-    private let windowSize: Int
-    private let hopSize: Int
-    private var ring: [Float]
-    private var writeIndex = 0
-    private var sampleCount = 0
-    private var samplesSinceAnalysis = 0
-
-    init(windowSize: Int = 3_072, hopSize: Int = 1_024) {
-        self.windowSize = windowSize
-        self.hopSize = hopSize
-        ring = [Float](repeating: 0, count: windowSize)
-    }
-
-    func append(_ data: UnsafePointer<Float>, count: Int, gate: AnalysisGate) -> AudioAnalysisFrame? {
-        lock.lock()
-        defer { lock.unlock() }
-
-        for index in 0..<count {
-            ring[writeIndex] = data[index]
-            writeIndex = (writeIndex + 1) % windowSize
-        }
-        sampleCount = min(windowSize, sampleCount + count)
-        samplesSinceAnalysis += count
-
-        guard sampleCount == windowSize,
-              samplesSinceAnalysis >= hopSize,
-              gate.claim() else { return nil }
-
-        let advanceSamples = samplesSinceAnalysis
-        samplesSinceAnalysis = 0
-        var window = [Float](repeating: 0, count: windowSize)
-        for index in 0..<windowSize {
-            window[index] = ring[(writeIndex + index) % windowSize]
-        }
-        return AudioAnalysisFrame(samples: window, advanceSamples: advanceSamples)
-    }
-
-    func reset() {
-        lock.lock()
-        ring.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
-        writeIndex = 0
-        sampleCount = 0
-        samplesSinceAnalysis = 0
-        lock.unlock()
-    }
-}
-
 /// The displayed reading. Each property is observed on its own, so a new pitch
 /// only invalidates the views that read it — the pitch wheel, the meter, and the
 /// readouts — instead of the entire screen at the hop rate.
@@ -130,7 +76,8 @@ final class TunerEngine {
 
     @ObservationIgnored var configuration = TunerConfiguration()
 
-    @ObservationIgnored private let audioEngine = AVAudioEngine()
+    @ObservationIgnored private var audioEngine: AVAudioEngine?
+    @ObservationIgnored private let sessionQueue = DispatchQueue(label: "tuner.audio-session", qos: .userInitiated)
     // Shared with the audio tap and the detection queue, so they are nonisolated
     // and kept out of observation: the registrar must not be touched off the
     // main actor.
@@ -148,7 +95,7 @@ final class TunerEngine {
     #endif
     @ObservationIgnored private var hapticSent = false
     @ObservationIgnored private var hapticTask: Task<Void, Never>?
-    @ObservationIgnored private let lockHaptic = UIImpactFeedbackGenerator(style: .medium)
+    @ObservationIgnored private lazy var lockHaptic = UIImpactFeedbackGenerator(style: .medium)
     @ObservationIgnored private var fadeTimer: Timer?
     @ObservationIgnored private var notificationTokens: [NSObjectProtocol] = []
     @ObservationIgnored private var isStarting = false
@@ -188,7 +135,7 @@ final class TunerEngine {
         microphonePermissionResolved = true
         return
         #else
-        guard !isStarting, !audioEngine.isRunning else { return }
+        guard !isStarting, audioEngine?.isRunning != true else { return }
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
             microphonePermissionResolved = true
@@ -204,10 +151,11 @@ final class TunerEngine {
             return
         }
         isStarting = true
+        let generation = analysisGeneration
         AVAudioApplication.requestRecordPermission { [weak self] granted in
             Task { @MainActor in
-                guard let self else { return }
-                defer { self.isStarting = false }
+                guard let self, self.analysisGeneration == generation else { return }
+                self.isStarting = false
                 guard self.shouldBeRunning else { return }
                 if granted { self.configureAndStartAudio() }
                 else { self.clearReading(status: "Microphone is off", denied: true) }
@@ -219,12 +167,17 @@ final class TunerEngine {
 
     func stop() {
         shouldBeRunning = false
+        isStarting = false
         analysisGeneration += 1
         fadeTimer?.invalidate()
         hapticTask?.cancel()
         removeInputTapIfNeeded()
-        audioEngine.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audioEngine?.stop()
+        #if !targetEnvironment(simulator)
+        sessionQueue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        #endif
     }
 
     /// Applies new settings. Options that only change what is drawn take effect on
@@ -245,7 +198,27 @@ final class TunerEngine {
     }
 
     private func configureAndStartAudio() {
-        guard shouldBeRunning, !audioEngine.isRunning else { return }
+        guard shouldBeRunning, !isStarting, audioEngine?.isRunning != true else { return }
+        isStarting = true
+        analysisGeneration += 1
+        let generation = analysisGeneration
+        // Session activation can block on the hardware route. Serialize it with
+        // deactivation, but keep engine ownership and the tap lifecycle on MainActor.
+        sessionQueue.async { [weak self] in
+            let ready = Self.activateSession()
+            Task { @MainActor [weak self] in
+                guard let self, self.shouldBeRunning, self.analysisGeneration == generation else { return }
+                self.isStarting = false
+                guard ready else {
+                    self.status = "Audio unavailable"
+                    return
+                }
+                self.startEngine(generation: generation)
+            }
+        }
+    }
+
+    private nonisolated static func activateSession() -> Bool {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement)
@@ -255,6 +228,15 @@ final class TunerEngine {
             if let builtInMicrophone = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
                 try? session.setPreferredInput(builtInMicrophone)
             }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func startEngine(generation: Int) {
+        do {
+            let session = AVAudioSession.sharedInstance()
 
             // Validate the device route before constructing its input node.
             guard session.availableInputs?.isEmpty == false else {
@@ -264,6 +246,8 @@ final class TunerEngine {
             }
 
             removeInputTapIfNeeded()
+            let audioEngine = self.audioEngine ?? AVAudioEngine()
+            self.audioEngine = audioEngine
             let input = audioEngine.inputNode
             activeInputNode = input
             let format = input.outputFormat(forBus: 0)
@@ -275,25 +259,21 @@ final class TunerEngine {
             audioWindow.reset()
             pitchPipeline.reset()
             clearReading()
-            analysisGeneration += 1
-            let generation = analysisGeneration
             input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
                 guard let self,
                       let data = buffer.floatChannelData?[0],
                       let frame = self.audioWindow.append(
                         data,
                         count: Int(buffer.frameLength),
-                        gate: self.analysisGate
+                        claim: self.analysisGate.claim
                       ) else { return }
                 let observationTime = ProcessInfo.processInfo.systemUptime
                 let rate = format.sampleRate
                 self.detectorQueue.async { [weak self] in
                     guard let self else { return }
                     let result = self.pitchPipeline.analyze(frame: frame, sampleRate: rate)
-                    let windowRMS = sqrt(
-                        frame.samples.reduce(0.0) { $0 + Double($1 * $1) }
-                            / Double(frame.samples.count)
-                    )
+                    // Module-qualified: the local constant shadows the function name.
+                    let windowRMS = TunerCore.windowRMS(frame.samples)
                     self.analysisGate.release()
                     Task { @MainActor [weak self] in
                         guard let self, self.shouldBeRunning,
@@ -308,7 +288,7 @@ final class TunerEngine {
             startFadeTimer()
         } catch {
             removeInputTapIfNeeded()
-            audioEngine.stop()
+            audioEngine?.stop()
             status = "Audio unavailable"
         }
     }
@@ -417,10 +397,8 @@ final class TunerEngine {
 
     private func restartForRouteChange() {
         guard shouldBeRunning, !microphoneDenied, !isStarting else { return }
-        isStarting = true
-        defer { isStarting = false }
         removeInputTapIfNeeded()
-        audioEngine.stop()
+        audioEngine?.stop()
         configureAndStartAudio()
     }
 
