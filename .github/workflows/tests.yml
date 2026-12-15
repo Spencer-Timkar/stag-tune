@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 
@@ -15,24 +15,39 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.base_ref == 'main' && github.head_ref == 'develop' && '0' || '1' }}
+
+      - name: Check that Beta includes production before promotion
+        if: github.base_ref == 'main' && github.head_ref == 'develop'
+        run: |
+          git merge-base --is-ancestor "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" || {
+            echo "::error::Merge main into develop and retest before releasing Beta."
+            exit 1
+          }
+
+      - name: Link to production sync
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "[Review production changes for Beta]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/develop...main?expand=1)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Show toolchain versions
         run: |
           swift --version
           xcodebuild -version
 
-      # The two recording replay tests skip unless TUNER_RECORDING_PCM points at a
+      # Recording replay tests skip unless TUNER_RECORDING_PCM points at a
       # mono 48 kHz Float32 file. No fixture is committed: the only recording is
       # personal audio that is deliberately kept out of Git.
       - name: Run TunerCore tests
         run: swift test
 
-      - name: Build the app for the simulator
-        run: >
-          xcodebuild -project ChromaticTuner.xcodeproj
-          -scheme Chromatic
-          -configuration Debug
-          -destination 'generic/platform=iOS Simulator'
-          -derivedDataPath "$RUNNER_TEMP/derived-data"
-          CODE_SIGNING_ALLOWED=NO
-          build
+      - name: Build production and Beta for the simulator
+        run: |
+          for scheme in Chromatic 'Stag Tune Beta'; do
+            xcodebuild -project ChromaticTuner.xcodeproj \
+              -scheme "$scheme" \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$RUNNER_TEMP/derived-data" \
+              CODE_SIGNING_ALLOWED=NO build
+          done

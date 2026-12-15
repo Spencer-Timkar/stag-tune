@@ -37,6 +37,35 @@ A physical iPhone is required for microphone detection. On the simulator the app
 opens an audio input — CoreSimulator deadlocks at `AVAudioEngine.inputNode` — so it shows
 "Use iPhone for microphone" instead.
 
+## Production and Beta
+
+Use `main` with the **Chromatic** scheme for production fixes. For larger changes,
+open the project in the `develop` worktree and select **Stag Tune Beta**. Both
+schemes are available in both folders; the scheme, not the branch, selects the app.
+Beta installs separately (`com.spencer.stagtune.beta`) and uses `StagTune.storekit`
+when launched from Xcode. Archive **Chromatic** for the existing App Store listing.
+
+To set up a second checkout on a new machine, run `git fetch origin` then
+`git worktree add --track -b develop ../stag-tune-beta origin/develop` from `main`.
+
+After each production release and before promoting Beta, commit any pending Beta
+work, then run in the Beta folder:
+
+```sh
+git pull --ff-only
+git fetch origin
+git merge origin/main
+# If conflicts occur, reconcile both changes and finish the merge before testing.
+swift test
+git push origin develop
+```
+
+Review both simulator builds in CI and test microphone input on an iPhone. For
+promotion, update the production version and build number, open a `develop` → `main`
+PR, and use **Create a merge commit**, not squash or rebase. Keep `develop` and
+sync it again after merging. Tag the exact shipped commit (`vX.Y.Z`) and push
+that tag; don't tag a Beta build as a production release.
+
 ## Layout
 
 - `ChromaticTuner/` — the SwiftUI app: views, settings, the audio engine, and StoreKit
