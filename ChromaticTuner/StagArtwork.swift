@@ -1,0 +1,153 @@
+import SwiftUI
+import TunerCore
+
+struct BottomStagGuide: View {
+    @Environment(\.stagAppearance) private var appearance
+    let hasSignal: Bool
+    let tuned: Bool
+    @State private var photos: BeetlePhotos?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                // Each prepared set is internally coherent; keep the last one until the next is ready.
+                if let photos {
+                    StagArtwork(photos: photos, hasSignal: hasSignal, tuned: tuned)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: appearance) { [appearance] in
+                let result = await PhotoCache.shared.prepare(appearance)
+                guard !Task.isCancelled else { return }
+                photos = result
+            }
+    }
+}
+
+private struct StagArtwork: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let photos: BeetlePhotos
+    let hasSignal: Bool
+    let tuned: Bool
+
+    private var clasp: Double {
+        // Keep the mandibles completely still until the pitch enters the
+        // accepted tuning window, then close them in one locking motion.
+        tuned ? 1 : 0
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                glow(size: geometry.size)
+                    .opacity(tuned ? 1 : 0)
+
+                ZStack {
+                    photographicMandible(mirrored: false, size: geometry.size)
+                        .rotationEffect(
+                            .degrees(-20 + clasp * 14),
+                            anchor: UnitPoint(x: 0.49, y: 0.91)
+                        )
+
+                    photographicMandible(mirrored: true, size: geometry.size)
+                        .rotationEffect(
+                            .degrees(20 - clasp * 14),
+                            anchor: UnitPoint(x: 0.51, y: 0.91)
+                        )
+
+                    Image(uiImage: photos.body)
+                        .resizable()
+                        .interpolation(.medium)
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+
+                    if let hat = photos.hat {
+                        let size = geometry.size
+                        let scale = max(size.width / 862, size.height / 1825)
+                        let width = 862 * scale * 0.27
+                        let height = width * hat.size.height / hat.size.width
+                        Image(uiImage: hat)
+                            .resizable()
+                            .frame(width: width, height: height)
+                            .position(x: size.width / 2 - 0.005 * 862 * scale,
+                                      y: size.height / 2 + 0.217 * 1825 * scale - height / 2)
+                    }
+                }
+                .scaleEffect(0.62, anchor: .bottom)
+                .offset(y: 0)
+            }
+            .animation(
+                reduceMotion ? nil : .timingCurve(0.82, 0.0, 0.16, 1.0, duration: 0.10),
+                value: clasp
+            )
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: hasSignal)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func glow(size: CGSize) -> some View {
+        let image = Image(uiImage: photos.glow).resizable().scaledToFill()
+            .frame(width: size.width, height: size.height).clipped()
+        if photos.appearance.beetle == .classic {
+            image
+        } else {
+            photos.appearance.accent.mask(image.luminanceToAlpha())
+        }
+    }
+
+    private func photographicMandible(mirrored: Bool, size: CGSize) -> some View {
+        Image(uiImage: photos.mandible)
+            .resizable()
+            .interpolation(.medium)
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .scaleEffect(x: mirrored ? -1 : 1, y: 1)
+            .opacity(hasSignal ? 0.96 : 0.5)
+    }
+}
+
+private struct BeetlePhotos: Sendable {
+    let appearance: StagAppearance
+    let body: UIImage
+    let mandible: UIImage
+    let glow: UIImage
+    let hat: UIImage?
+}
+
+private actor PhotoCache {
+    static let shared = PhotoCache()
+    private let images = NSCache<NSString, UIImage>()
+
+    init() { images.totalCostLimit = 32 * 1024 * 1024 }
+
+    func prepare(_ appearance: StagAppearance) -> BeetlePhotos? {
+        guard !Task.isCancelled else { return nil }
+        let id = appearance.beetle.rawValue
+        let custom = appearance.beetle != .classic
+        let body = custom ? image(id + "-body") : nil
+        let jaw = custom ? image(id + "-jaw") : nil
+        let complete = body != nil && jaw != nil
+        guard !Task.isCancelled,
+              let body = complete ? body : image("StagBody-v2"),
+              let jaw = complete ? jaw : image("StagMandible-v2"),
+              let glow = image("StagGlow") else { return nil }
+        let hat = appearance.accessory.flatMap { image($0.rawValue + "-accessory") }
+        return BeetlePhotos(appearance: appearance, body: body, mandible: jaw, glow: glow, hat: hat)
+    }
+
+    private func image(_ name: String) -> UIImage? {
+        if let cached = images.object(forKey: name as NSString) { return cached }
+        guard let path = Bundle.main.path(forResource: name, ofType: "png"),
+              let original = UIImage(contentsOfFile: path) else { return nil }
+        let image = original.preparingForDisplay() ?? original
+        if let bitmap = image.cgImage {
+            images.setObject(image, forKey: name as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+        }
+        return image
+    }
+}

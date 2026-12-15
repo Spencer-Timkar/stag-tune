@@ -6,7 +6,7 @@ title: Stag Tune Privacy Policy
 # Stag Tune Privacy Policy
 
 **Effective date: August 6, 2026**  
-**Last updated: August 6, 2026**
+**Last updated: December 14, 2026**
 
 Stag Tune is designed to tune instruments without collecting your personal information. This policy explains how the Stag Tune iOS app handles microphone access, app settings, and purchases.
 
@@ -36,9 +36,13 @@ Stag Tune does not track you across apps or websites and does not include third-
 
 Your tuner preferences, such as reference pitch, tuning tolerance, notation, display direction, and haptic preference, are stored locally in the app's preferences on your device. Stag Tune does not transmit these settings to the developer.
 
-## Stag Pro purchases
+Your equipped beetle and hat are also stored locally. Stag Tune does not send user images or audio for image generation.
 
-Stag Pro is offered as an in-app purchase through Apple's App Store. Apple processes the transaction and payment information under its own terms and privacy policy. Stag Tune receives Apple-provided product and entitlement information only as needed to complete, restore, and recognize your purchase. The developer does not receive your payment-card information.
+## Purchases and included accessories
+
+Apple processes purchases of Stag Pro, beetles and hats through the App Store under its own terms and privacy policy. Stag Tune uses Apple-provided product and transaction information to complete, restore and recognize purchases. The developer does not receive your payment-card information.
+
+If you buy Stag Pro directly, Stag Tune checks your private iCloud database for your included accessory. Claiming requires iCloud and saves the original Pro purchase identifier and chosen accessory there. This lets your devices restore the same choice while you use the same iCloud account and retain its data. Deleting the app does not delete the iCloud record.
 
 ## Third-party services
 

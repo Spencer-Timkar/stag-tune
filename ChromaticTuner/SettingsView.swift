@@ -1,8 +1,13 @@
+import StoreKit
 import SwiftUI
+import TunerCore
 
 struct SettingsView: View {
+    @Environment(\.stagAppearance) private var appearance
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var purchases: PurchaseManager
+    @Binding var equippedBeetle: String
+    @Binding var equippedAccessory: String
     @Binding var referencePitch: Double
     @Binding var tolerance: Double
     @Binding var accidentalPreference: String
@@ -22,6 +27,25 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 proStatus
+
+                Section {
+                    NavigationLink {
+                        CollectionView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label("Collection", systemImage: "square.grid.2x2")
+                            Text("\(appearance.beetle.rawValue.capitalized) · \(appearance.accessory?.name ?? "No hat")")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            if purchases.gift == .available && !Accessory.allCases.allSatisfy(purchases.ownership.owns) {
+                                Text("Choose your free accessory").foregroundStyle(appearance.accentText)
+                            }
+                        }
+                    }
+                    Button("Restore Purchases") { Task { await purchases.restorePurchases() } }
+                        .disabled(purchases.busy)
+                    if purchases.isPurchasing { ProgressView() }
+                    if let message = purchases.message { Text(message).font(.footnote) }
+                }
 
                 Section("Reference pitch") {
                     if hasProAccess {
@@ -90,22 +114,24 @@ struct SettingsView: View {
                     LabeledContent("Version", value: versionLabel)
                 }
             }
-            .foregroundStyle(Color.beetleIvory)
+            .scrollContentBackground(.hidden)
+            .background(appearance.gradient.ignoresSafeArea())
+            .foregroundStyle(appearance.text)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text("Settings")
-                        .foregroundStyle(Color.beetleIvory)
+                        .foregroundStyle(appearance.text)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                        .foregroundStyle(Color.beetleIvory)
+                        .foregroundStyle(appearance.text)
                 }
             }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingPro) {
-            StagProView(purchases: purchases, requestedFeature: requestedFeature)
+            StagProView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory, requestedFeature: requestedFeature)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -116,9 +142,9 @@ struct SettingsView: View {
         if purchases.isPro {
             Section {
                 Label("Stag Pro unlocked", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(Color.beetlePurple)
+                    .foregroundStyle(appearance.accentText)
             } footer: {
-                Text("More Stag Pro features are coming, including additional tuning tools and personalization options.")
+                Text("Adjust reference pitch, tuning tolerance, direction and notation.")
             }
         } else {
             Section {
@@ -140,14 +166,9 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .foregroundStyle(Color.beetlePurple)
-
-                Button("Restore Purchase") {
-                    Task { await purchases.restorePurchases() }
-                }
-                .foregroundStyle(Color.beetleIvory)
+                .foregroundStyle(appearance.accentText)
             } footer: {
-                Text("More Stag Pro features are coming, including additional tuning tools and personalization options.")
+                Text("Every paid beetle or hat also unlocks Stag Pro tuning controls.")
             }
         }
     }
@@ -159,23 +180,24 @@ struct SettingsView: View {
         } label: {
             HStack(spacing: 10) {
                 Text(title)
-                    .foregroundStyle(Color.beetleIvory)
+                    .foregroundStyle(appearance.text)
                 Spacer()
                 Text(value)
                     .foregroundStyle(.secondary)
                 Text("PRO")
                     .font(.system(size: 9, weight: .bold))
                     .tracking(0.8)
-                    .foregroundStyle(Color.beetlePurple)
+                    .foregroundStyle(appearance.accentText)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
-                    .background(Color.beetlePurple.opacity(0.12), in: Capsule())
+                    .background(appearance.accent.opacity(0.12), in: Capsule())
             }
         }
     }
 }
 
 private struct PrivacyPolicyView: View {
+    @Environment(\.stagAppearance) private var appearance
     private let onlinePolicyURL = URL(string: "https://spencer-timkar.github.io/stag-tune/privacy.html")!
 
     var body: some View {
@@ -191,29 +213,34 @@ private struct PrivacyPolicyView: View {
                 )
                 privacySection(
                     "Purchases",
-                    "Stag Pro purchases are processed by Apple through the App Store. Stag Tune checks Apple-provided purchase entitlements to unlock Pro features but does not receive your payment information."
+                    "Apple processes Pro, beetle and hat purchases. Stag Tune checks Apple entitlements but never receives payment details."
                 )
                 privacySection(
                     "Settings",
-                    "Your tuner preferences are stored locally on this iPhone. Deleting the app removes those locally stored preferences."
+                    "Tuning preferences and equipped items stay on this iPhone. No audio or user images are sent for image generation."
+                )
+
+                privacySection(
+                    "Included accessory",
+                    "To synchronize your choice, Stag Tune saves the original Pro purchase ID and chosen hat in your private iCloud database. The choice stays with that iCloud account while its data is retained."
                 )
 
                 Link(destination: onlinePolicyURL) {
                     Label("VIEW FULL POLICY ONLINE", systemImage: "arrow.up.right.square")
                         .font(.caption.weight(.bold))
                         .tracking(1.2)
-                        .foregroundStyle(Color.beetlePurple)
+                        .foregroundStyle(appearance.accentText)
                 }
                 .accessibilityHint("Opens the Stag Tune privacy policy in your browser")
 
-                Text("Last updated August 6, 2026")
+                Text("Last updated December 14, 2026")
                     .font(.caption)
-                    .foregroundStyle(Color.beetleIvory.opacity(0.48))
+                    .foregroundStyle(appearance.text.opacity(0.68))
             }
             .padding(24)
         }
-        .background(Color.beetleBlack.ignoresSafeArea())
-        .foregroundStyle(Color.beetleIvory)
+        .background(appearance.background.ignoresSafeArea())
+        .foregroundStyle(appearance.text)
         .navigationTitle("Privacy")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -223,24 +250,28 @@ private struct PrivacyPolicyView: View {
             Text(title.uppercased())
                 .font(.caption.weight(.bold))
                 .tracking(1.4)
-                .foregroundStyle(Color.beetlePurple)
+                .foregroundStyle(appearance.accentText)
             Text(body)
                 .font(.body)
-                .foregroundStyle(Color.beetleIvory.opacity(0.78))
+                .foregroundStyle(appearance.text.opacity(0.78))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 struct StagProView: View {
+    @Environment(\.stagAppearance) private var appearance
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var purchases: PurchaseManager
+    @Binding var equippedBeetle: String
+    @Binding var equippedAccessory: String
     let requestedFeature: String?
+    @State private var showingCollection = false
 
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color.beetleBlack, Color(red: 0.05, green: 0.025, blue: 0.07)],
+                colors: [appearance.background, appearance.beetle == .classic ? Color(red: 0.05, green: 0.025, blue: 0.07) : appearance.middle],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -253,28 +284,28 @@ struct StagProView: View {
                         Button { dismiss() } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color.beetleIvory.opacity(0.7))
+                                .foregroundStyle(appearance.text.opacity(0.7))
                                 .frame(width: 34, height: 34)
-                                .background(Color.beetleIvory.opacity(0.06), in: Circle())
+                                .background(appearance.text.opacity(0.06), in: Circle())
                         }
                         .accessibilityLabel("Close")
                     }
                     .padding(.top, 14)
 
-                    StagLogoMark(color: Color.beetlePurple)
+                    StagLogoMark(color: appearance.accent)
                         .frame(width: 34, height: 40)
-                        .shadow(color: Color.beetlePurple.opacity(0.55), radius: 9)
+                        .shadow(color: appearance.accent.opacity(0.55), radius: 9)
 
                     VStack(spacing: 8) {
                         Text("TUNE IT YOUR WAY")
                             .font(.system(size: 20, weight: .semibold))
                             .tracking(2.4)
-                            .foregroundStyle(Color.beetleIvory)
-                        Text(requestedFeature.map { "Unlock \($0.lowercased()) and every Stag Pro control." }
+                            .foregroundStyle(appearance.text)
+                        Text(purchases.isPro ? "All tuning controls are unlocked." : requestedFeature.map { "Unlock \($0.lowercased()) and every Stag Pro control." }
                              ?? "Adjust precision, reference pitch, note direction, and notation.")
                             .font(.subheadline)
                             .multilineTextAlignment(.center)
-                            .foregroundStyle(Color.beetleIvory.opacity(0.62))
+                            .foregroundStyle(appearance.text.opacity(0.62))
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -282,69 +313,93 @@ struct StagProView: View {
                         benefit("Adjustable tuning tolerance")
                         benefit("Custom concert pitch")
                         benefit("Display direction and notation controls")
-                        benefit("Future Stag Pro tuning tools")
+                        if !purchases.isPro {
+                            benefit("Includes one accessory of your choice. iCloud required to claim.")
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                    Button("Browse Collection") { showingCollection = true }
+                        .frame(minHeight: 44)
+                        .foregroundStyle(appearance.accentText)
+
+                    if purchases.isPro {
+                        Label("Stag Pro unlocked", systemImage: "checkmark.seal.fill")
+                    } else {
                     VStack(spacing: 12) {
                         Button {
-                            Task { await purchases.purchasePro() }
+                            Task {
+                                await purchases.purchase(CosmeticOwnership.proProductID)
+                                if purchases.ownership.hasDirectPro { dismiss() }
+                            }
                         } label: {
                             HStack(spacing: 9) {
                                 if purchases.isPurchasing {
-                                    ProgressView().tint(Color.beetleIvory)
+                                    ProgressView().tint(appearance.buttonText)
                                 }
                                 Text(purchaseButtonTitle)
                                     .font(.system(size: 14, weight: .bold))
                                     .tracking(1)
                             }
-                            .foregroundStyle(Color.beetleIvory)
+                            .foregroundStyle(appearance.buttonText)
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
-                            .background(Color.beetlePurple, in: RoundedRectangle(cornerRadius: 14))
+                            .background(appearance.accent, in: RoundedRectangle(cornerRadius: 14))
                         }
-                        .disabled(purchases.isPurchasing)
+                        .disabled(purchases.busy || purchases.isPro || proProduct == nil)
 
-                        if purchases.productLoadComplete && !purchases.isProAvailable {
+                        if purchases.productLoadComplete && proProduct == nil {
                             Button("Retry App Store Connection") {
                                 Task { await purchases.refreshStoreState() }
                             }
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.beetlePurple)
+                            .foregroundStyle(appearance.accentText)
                         }
 
                         Button("Not now") { dismiss() }
                             .font(.subheadline)
-                            .foregroundStyle(Color.beetleIvory.opacity(0.58))
+                            .foregroundStyle(appearance.text.opacity(0.58))
 
                         Button("Restore Purchase") {
                             Task { await purchases.restorePurchases() }
                         }
                         .font(.caption)
-                        .foregroundStyle(Color.beetleIvory.opacity(0.58))
+                        .foregroundStyle(appearance.text.opacity(0.58))
+                    }
+
                     }
 
                     if let message = purchases.message {
                         Text(message)
                             .font(.footnote)
                             .multilineTextAlignment(.center)
-                            .foregroundStyle(Color.beetleIvory.opacity(0.65))
+                            .foregroundStyle(appearance.text.opacity(0.65))
                     }
                 }
                 .padding(.horizontal, 28)
                 .padding(.bottom, 28)
             }
         }
-        .onChange(of: purchases.isPro) { _, isPro in
-            if isPro { dismiss() }
+        .sheet(isPresented: $showingCollection) {
+            NavigationStack {
+                CollectionView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingCollection = false }
+                        }
+                    }
+            }
+            .preferredColorScheme(.dark)
         }
         .task {
             await purchases.refreshStoreState()
         }
     }
 
+    private var proProduct: Product? { purchases.products[CosmeticOwnership.proProductID] }
+
     private var purchaseButtonTitle: String {
-        if let price = purchases.displayPrice {
+        if let price = proProduct?.displayPrice {
             return "UNLOCK FOREVER — \(price)"
         }
         return purchases.isLoadingProducts ? "CONNECTING TO APP STORE…" : "CHECK AVAILABILITY"
@@ -354,10 +409,10 @@ struct StagProView: View {
         HStack(spacing: 11) {
             Image(systemName: "checkmark")
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Color.beetlePurple)
+                .foregroundStyle(appearance.accentText)
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(Color.beetleIvory.opacity(0.82))
+                .foregroundStyle(appearance.text.opacity(0.82))
         }
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import TunerCore
 
 struct TunerView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -10,6 +11,17 @@ struct TunerView: View {
     @AppStorage("accidentalPreference") private var accidentalPreference = AccidentalPreference.automatic.rawValue
     @AppStorage("hapticsEnabled") private var hapticsEnabled = true
     @AppStorage("reverseDirection") private var reverseDirection = false
+    @AppStorage("equippedBeetle") private var equippedBeetle = "classic"
+    @AppStorage("equippedAccessory") private var equippedAccessory = ""
+
+    private var appearance: StagAppearance {
+        let (beetle, accessory) = purchases.ownership.effective(
+            beetle: Beetle(rawValue: equippedBeetle) ?? .classic,
+            accessory: Accessory(rawValue: equippedAccessory)
+        )
+        return StagAppearance(beetle: beetle, accessory: accessory)
+    }
+
     @State private var showingSettings = false
     @State private var showingSupportPrompt = false
     @State private var showingLaunchPro = false
@@ -36,17 +48,13 @@ struct TunerView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color.beetleBlack, Color(red: 0.042, green: 0.025, blue: 0.056), Color.beetleBlack],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            appearance.gradient.ignoresSafeArea()
 
             PitchWheelView(
                 engine: engine,
                 accidentalPreference: activeAccidentalPreference,
-                reverseDirection: activeReverseDirection
+                reverseDirection: activeReverseDirection,
+                artworkReady: purchases.entitlementCheckComplete
             )
             .ignoresSafeArea(.container, edges: .vertical)
 
@@ -118,7 +126,8 @@ struct TunerView: View {
                 scheduleSupportPromptIfNeeded()
             }
         }
-        .onChange(of: purchases.isPro) { _, _ in
+        .onChange(of: purchases.isPro) { _, isPro in
+            if isPro { showingSupportPrompt = false }
             enforceFreeDefaultsIfNeeded()
             engine.update(configuration: configuration)
         }
@@ -130,6 +139,7 @@ struct TunerView: View {
         .sheet(isPresented: $showingSettings) {
             SettingsView(
                 purchases: purchases,
+                equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory,
                 referencePitch: $referencePitch,
                 tolerance: $tolerance,
                 accidentalPreference: $accidentalPreference,
@@ -138,10 +148,12 @@ struct TunerView: View {
             )
         }
         .sheet(isPresented: $showingLaunchPro) {
-            StagProView(purchases: purchases, requestedFeature: nil)
+            StagProView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory, requestedFeature: nil)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .environment(\.stagAppearance, appearance)
+        .tint(appearance.accentText)
     }
 
     private func enforceFreeDefaultsIfNeeded() {
@@ -174,6 +186,7 @@ struct TunerView: View {
 /// The header, status line, and footer read the engine themselves, so a new pitch
 /// reading only invalidates the parts of the screen that show it.
 private struct TunerHeaderBar: View {
+    @Environment(\.stagAppearance) private var appearance
     let engine: TunerEngine
     let isPro: Bool
     let openSettings: () -> Void
@@ -183,14 +196,14 @@ private struct TunerHeaderBar: View {
         let isTuned = engine.isTuned
         HStack {
             HStack(spacing: 10) {
-                StagLogoMark(color: isTuned ? Color.beetlePurple : Color.beetleIvory.opacity(0.5))
+                StagLogoMark(color: isTuned ? appearance.accent : appearance.text.opacity(0.68))
                     .frame(width: 25, height: 29)
-                    .shadow(color: isTuned ? Color.beetlePurple.opacity(0.9) : .clear, radius: 8)
+                    .shadow(color: isTuned ? appearance.accent.opacity(0.9) : .clear, radius: 8)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("STAG").font(.system(size: 9, weight: .bold)).tracking(3)
                     Text("TUNE").font(.caption2.weight(.medium)).tracking(2.1)
                 }
-                .foregroundStyle(Color.beetleIvory.opacity(0.65))
+                .foregroundStyle(appearance.text.opacity(0.65))
             }
             Spacer()
             if !isPro {
@@ -198,11 +211,11 @@ private struct TunerHeaderBar: View {
                     Text("PRO")
                         .font(.system(size: 10, weight: .bold))
                         .tracking(1.4)
-                        .foregroundStyle(Color.beetlePurple)
+                        .foregroundStyle(appearance.accentText)
                         .padding(.horizontal, 12)
                         .frame(height: 32)
-                        .background(Color.beetlePurple.opacity(0.1), in: Capsule())
-                        .overlay(Capsule().stroke(Color.beetlePurple.opacity(0.4), lineWidth: 1))
+                        .background(appearance.accent.opacity(0.1), in: Capsule())
+                        .overlay(Capsule().stroke(appearance.accent.opacity(0.4), lineWidth: 1))
                 }
                 .accessibilityLabel("Upgrade to Stag Pro")
                 .padding(.trailing, 8)
@@ -211,9 +224,9 @@ private struct TunerHeaderBar: View {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 19, weight: .medium))
                     .frame(width: 44, height: 44)
-                    .foregroundStyle(Color.beetleIvory.opacity(0.72))
-                    .background(Color.beetleBlack.opacity(0.5), in: Circle())
-                    .overlay(Circle().stroke(Color.beetleIvory.opacity(0.14)))
+                    .foregroundStyle(appearance.text.opacity(0.72))
+                    .background(appearance.background.opacity(0.5), in: Circle())
+                    .overlay(Circle().stroke(appearance.text.opacity(0.14)))
             }
             .accessibilityLabel("Settings")
         }
@@ -223,6 +236,7 @@ private struct TunerHeaderBar: View {
 }
 
 private struct StatusReadout: View {
+    @Environment(\.stagAppearance) private var appearance
     let engine: TunerEngine
     let accidentalPreference: AccidentalPreference
     let revealMicrophoneNotice: () -> Void
@@ -255,7 +269,7 @@ private struct StatusReadout: View {
 
     private var statusColor: Color {
         guard engine.cents != nil else { return .secondary }
-        return engine.isTuned ? .beetlePurple : .beetleIvory.opacity(0.72)
+        return engine.isTuned ? appearance.accent : appearance.text.opacity(0.72)
     }
 
     private var accessibilityReading: String {
@@ -266,6 +280,7 @@ private struct StatusReadout: View {
 }
 
 private struct TunerFooter: View {
+    @Environment(\.stagAppearance) private var appearance
     let engine: TunerEngine
     let referencePitch: Double
 
@@ -287,7 +302,7 @@ private struct TunerFooter: View {
                     .tracking(1.6)
             }
         }
-        .foregroundStyle(Color.beetleIvory.opacity(0.5))
+        .foregroundStyle(appearance.text.opacity(0.68))
         .padding(.horizontal, 16)
         .frame(height: 42)
         .padding(.horizontal, 18)
@@ -296,6 +311,7 @@ private struct TunerFooter: View {
 }
 
 private struct MicrophoneAccessCard: View {
+    @Environment(\.stagAppearance) private var appearance
     let openSettings: () -> Void
     let dismiss: () -> Void
 
@@ -303,43 +319,44 @@ private struct MicrophoneAccessCard: View {
         VStack(spacing: 16) {
             Image(systemName: "mic.slash")
                 .font(.system(size: 24, weight: .light))
-                .foregroundStyle(Color.beetlePurple)
+                .foregroundStyle(appearance.accentText)
 
             VStack(spacing: 7) {
                 Text("MICROPHONE IS OFF")
                     .font(.system(size: 12, weight: .bold))
                     .tracking(1.5)
-                    .foregroundStyle(Color.beetleIvory)
+                    .foregroundStyle(appearance.text)
                 Text("Enable microphone access to tune your instrument. Audio stays on this device.")
                     .font(.footnote)
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(Color.beetleIvory.opacity(0.68))
+                    .foregroundStyle(appearance.text.opacity(0.68))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack {
                 Button("Not now", action: dismiss)
-                    .foregroundStyle(Color.beetleIvory.opacity(0.7))
+                    .foregroundStyle(appearance.text.opacity(0.7))
                 Spacer()
                 Button("Open Settings", action: openSettings)
-                    .foregroundStyle(Color.beetlePurple)
+                    .foregroundStyle(appearance.accentText)
             }
             .font(.footnote.weight(.semibold))
             .frame(minHeight: 44)
         }
         .padding(22)
         .frame(maxWidth: 320)
-        .background(Color.beetleBlack.opacity(0.96), in: RoundedRectangle(cornerRadius: 20))
+        .background(appearance.background.opacity(0.96), in: RoundedRectangle(cornerRadius: 20))
         .overlay(
             RoundedRectangle(cornerRadius: 20)
-                .stroke(Color.beetlePurple.opacity(0.28), lineWidth: 1)
+                .stroke(appearance.accent.opacity(0.28), lineWidth: 1)
         )
-        .shadow(color: Color.beetleBlack.opacity(0.65), radius: 30, y: 12)
+        .shadow(color: appearance.background.opacity(0.65), radius: 30, y: 12)
         .padding(.horizontal, 26)
     }
 }
 
 private struct LaunchProPrompt: View {
+    @Environment(\.stagAppearance) private var appearance
     let openPro: () -> Void
     let dismiss: () -> Void
     @State private var dragOffset: CGFloat = 0
@@ -352,10 +369,10 @@ private struct LaunchProPrompt: View {
                     Text("LOVE THE APP?")
                         .font(.system(size: 10, weight: .bold))
                         .tracking(1.6)
-                        .foregroundStyle(Color.beetleIvory)
+                        .foregroundStyle(appearance.text)
                     Text("Consider supporting Stag by upgrading to Stag Pro.")
                         .font(.footnote)
-                        .foregroundStyle(Color.beetleIvory.opacity(0.65))
+                        .foregroundStyle(appearance.text.opacity(0.65))
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -364,15 +381,15 @@ private struct LaunchProPrompt: View {
                 Button("STAG PRO", action: openPro)
                     .font(.system(size: 10, weight: .bold))
                     .tracking(0.8)
-                    .foregroundStyle(Color.beetlePurple)
+                    .foregroundStyle(appearance.accentText)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 9)
-                    .background(Color.beetlePurple.opacity(0.13), in: Capsule())
+                    .background(appearance.accent.opacity(0.13), in: Capsule())
 
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.beetleIvory.opacity(0.5))
+                        .foregroundStyle(appearance.text.opacity(0.68))
                         .frame(width: 26, height: 26)
                 }
                 .accessibilityLabel("Dismiss")
@@ -383,7 +400,7 @@ private struct LaunchProPrompt: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
             .overlay(
                 RoundedRectangle(cornerRadius: 16)
-                    .stroke(Color.beetlePurple.opacity(0.2), lineWidth: 1)
+                    .stroke(appearance.accent.opacity(0.2), lineWidth: 1)
             )
             .padding(.horizontal, 16)
             .padding(.bottom, 48)
@@ -412,9 +429,11 @@ private struct LaunchProPrompt: View {
 }
 
 private struct PitchWheelView: View {
+    @Environment(\.stagAppearance) private var appearance
     let engine: TunerEngine
     let accidentalPreference: AccidentalPreference
     let reverseDirection: Bool
+    let artworkReady: Bool
     @State private var displayedPitchPosition = 69.0
 
     private var pitchPosition: Double {
@@ -446,10 +465,14 @@ private struct PitchWheelView: View {
                     )
                     .frame(width: size.width)
                     .position(x: size.width / 2, y: y)
+                    .opacity(appearance.accessory == nil || y < size.height * 0.71 ? 1 : 0)
                 }
 
                 // The photographic beetle sits above the complete note layer.
-                BottomStagGuide(hasSignal: cents != nil, tuned: isTuned)
+                // Resolve ownership first so launch decodes only the equipped artwork.
+                if artworkReady {
+                    BottomStagGuide(hasSignal: cents != nil, tuned: isTuned)
+                }
                 centerGuide(size: size, cents: cents, tuned: isTuned)
             }
         }
@@ -484,6 +507,7 @@ private struct PitchWheelView: View {
 }
 
 private struct PrecisionMeter: View {
+    @Environment(\.stagAppearance) private var appearance
     let cents: Double?
     let tuned: Bool
 
@@ -502,11 +526,11 @@ private struct PrecisionMeter: View {
             ZStack {
                 HStack(spacing: 0) {
                     Rectangle()
-                        .fill(Color.beetleIvory.opacity(guideOpacity))
+                        .fill(appearance.text.opacity(guideOpacity))
                         .frame(height: 1.3)
                     Color.clear.frame(width: centerGap)
                     Rectangle()
-                        .fill(Color.beetleIvory.opacity(guideOpacity))
+                        .fill(appearance.text.opacity(guideOpacity))
                         .frame(height: 1.3)
                 }
 
@@ -515,12 +539,12 @@ private struct PrecisionMeter: View {
                     let tickHeight: CGFloat = step == 5 ? 9 : 5
 
                     Capsule()
-                        .fill(Color.beetleIvory.opacity(cents == nil ? 0.10 : 0.30))
+                        .fill(appearance.text.opacity(cents == nil ? 0.10 : 0.48))
                         .frame(width: 1, height: tickHeight)
                         .position(x: railWidth * (1 - fraction), y: 10)
 
                     Capsule()
-                        .fill(Color.beetleIvory.opacity(cents == nil ? 0.10 : 0.30))
+                        .fill(appearance.text.opacity(cents == nil ? 0.10 : 0.48))
                         .frame(width: 1, height: tickHeight)
                         .position(x: railWidth + centerGap + railWidth * fraction, y: 10)
                 }
@@ -528,20 +552,20 @@ private struct PrecisionMeter: View {
                 if cents != nil {
                     if tuned && abs(clampedCents) < 0.5 {
                         Circle()
-                            .fill(Color.beetlePurple)
+                            .fill(appearance.accent)
                             .frame(width: 5, height: 5)
                             .position(x: railWidth, y: 10)
                         Circle()
-                            .fill(Color.beetlePurple)
+                            .fill(appearance.accent)
                             .frame(width: 5, height: 5)
                             .position(x: railWidth + centerGap, y: 10)
                     } else {
                         RoundedRectangle(cornerRadius: 1.5)
-                            .fill(tuned ? Color.beetlePurple : Color.beetleIvory)
+                            .fill(tuned ? appearance.accent : appearance.text)
                             .frame(width: 7, height: 7)
                             .rotationEffect(.degrees(45))
                             .shadow(
-                                color: tuned ? Color.beetlePurple.opacity(0.55) : .clear,
+                                color: tuned ? appearance.accent.opacity(0.55) : .clear,
                                 radius: 4
                             )
                             .position(x: markerX, y: 10)
@@ -553,6 +577,7 @@ private struct PrecisionMeter: View {
 }
 
 private struct NoteRow: View {
+    @Environment(\.stagAppearance) private var appearance
     let name: String
     let active: Bool
     let tuned: Bool
@@ -561,118 +586,9 @@ private struct NoteRow: View {
         Text(name)
             .font(.system(size: active ? 56 : 46, weight: active ? .semibold : .light, design: .default))
             .minimumScaleFactor(0.7)
-            .foregroundStyle(tuned ? Color.beetlePurple : Color.beetleIvory)
-            .shadow(color: tuned ? Color.beetlePurple.opacity(0.65) : .clear, radius: 11)
+            .foregroundStyle(tuned ? appearance.accent : appearance.text)
+            .shadow(color: tuned ? appearance.accent.opacity(0.65) : .clear, radius: 11)
             .opacity(active ? 1 : 0.54)
-    }
-}
-
-private struct BottomStagGuide: View {
-    let hasSignal: Bool
-    let tuned: Bool
-    @State private var photos: BeetlePhotos?
-
-    var body: some View {
-        Color.clear
-            .overlay {
-                if let photos {
-                    StagArtwork(photos: photos, hasSignal: hasSignal, tuned: tuned)
-                }
-            }
-            .allowsHitTesting(false)
-            .task { photos = await BeetlePhotos.prepared.value }
-    }
-}
-
-private struct StagArtwork: View {
-    let photos: BeetlePhotos
-    let hasSignal: Bool
-    let tuned: Bool
-
-    private var clasp: Double {
-        // Keep the mandibles completely still until the pitch enters the
-        // accepted tuning window, then close them in one locking motion.
-        tuned ? 1 : 0
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .bottom) {
-                Image(uiImage: photos.glow)
-                    .resizable()
-                    .interpolation(.medium)
-                    .scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .opacity(tuned ? 1 : 0)
-
-                ZStack {
-                    photographicMandible(mirrored: false, size: geometry.size)
-                        .rotationEffect(
-                            .degrees(-20 + clasp * 14),
-                            anchor: UnitPoint(x: 0.49, y: 0.91)
-                        )
-
-                    photographicMandible(mirrored: true, size: geometry.size)
-                        .rotationEffect(
-                            .degrees(20 - clasp * 14),
-                            anchor: UnitPoint(x: 0.51, y: 0.91)
-                        )
-
-                    Image(uiImage: photos.body)
-                        .resizable()
-                        .interpolation(.medium)
-                        .scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                        .opacity(1)
-                }
-                .scaleEffect(0.62, anchor: .bottom)
-                .offset(y: 0)
-            }
-            .animation(
-                .timingCurve(0.82, 0.0, 0.16, 1.0, duration: 0.10),
-                value: clasp
-            )
-            .animation(.easeOut(duration: 0.2), value: hasSignal)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func photographicMandible(mirrored: Bool, size: CGSize) -> some View {
-        Image(uiImage: photos.mandible)
-            .resizable()
-            .interpolation(.medium)
-            .scaledToFill()
-            .frame(width: size.width, height: size.height)
-            .clipped()
-            .scaleEffect(x: mirrored ? -1 : 1, y: 1)
-            .opacity(hasSignal ? 0.96 : 0.5)
-    }
-}
-
-private struct BeetlePhotos: Sendable {
-    let body: UIImage
-    let mandible: UIImage
-    let glow: UIImage
-
-    // Decode once off the main thread. The wheel and controls can draw immediately.
-    static let prepared = Task.detached(priority: .userInitiated) {
-        BeetlePhotos(
-            body: load(name: "StagBody-v2"),
-            mandible: load(name: "StagMandible-v2"),
-            glow: load(name: "StagGlow")
-        )
-    }
-
-    private static func load(name: String) -> UIImage {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
-              let image = UIImage(contentsOfFile: url.path) else {
-            assertionFailure("Missing bundled beetle photograph: \(name).png")
-            return UIImage()
-        }
-        return image.preparingForDisplay() ?? image
     }
 }
 
@@ -686,10 +602,4 @@ struct StagLogoMark: View {
             .scaledToFit()
             .foregroundStyle(color)
     }
-}
-
-extension Color {
-    static let beetleBlack = Color(red: 0.025, green: 0.03, blue: 0.028)
-    static let beetleIvory = Color(red: 0.92, green: 0.91, blue: 0.85)
-    static let beetlePurple = Color(red: 0.68, green: 0.35, blue: 0.96)
 }

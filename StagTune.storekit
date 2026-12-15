@@ -1,16 +1,26 @@
 {
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : ""
+      }
+    ]
+  },
   "identifier" : "A1B2C3D4-5E6F-4A7B-8C9D-0E1F2A3B4C5D",
   "nonRenewingSubscriptions" : [
 
   ],
   "products" : [
     {
-      "displayPrice" : "4.99",
+      "displayPrice" : "2.99",
       "familyShareable" : false,
       "internalID" : "STAGPRO0001",
       "localizations" : [
         {
-          "description" : "Unlock adjustable tuning tolerance, custom concert pitch, display direction, and notation controls.",
+          "description" : "The full, unrestricted version of Stag Tuner",
           "displayName" : "Stag Pro",
           "locale" : "en_US"
         }
@@ -18,68 +28,161 @@
       "productID" : "stagpro",
       "referenceName" : "Stag Pro",
       "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "3.99",
+      "familyShareable" : false,
+      "internalID" : "STAGBEETLE01",
+      "localizations" : [
+        {
+          "description" : "Emerald beetle and theme. Includes Stag Pro.",
+          "displayName" : "Jade",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "beetle.jade",
+      "referenceName" : "Jade Beetle",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "3.99",
+      "familyShareable" : false,
+      "internalID" : "STAGBEETLE02",
+      "localizations" : [
+        {
+          "description" : "Copper-red beetle and theme. Includes Stag Pro.",
+          "displayName" : "Ember",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "beetle.ember",
+      "referenceName" : "Ember Beetle",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "3.99",
+      "familyShareable" : false,
+      "internalID" : "STAGBEETLE03",
+      "localizations" : [
+        {
+          "description" : "Ice-blue beetle and theme. Includes Stag Pro.",
+          "displayName" : "Glacier",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "beetle.glacier",
+      "referenceName" : "Glacier Beetle",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "STAGACCESSORY01",
+      "localizations" : [
+        {
+          "description" : "Silk top hat for every beetle. Includes Stag Pro.",
+          "displayName" : "Top Hat",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "accessory.topHat",
+      "referenceName" : "Top Hat",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "STAGACCESSORY02",
+      "localizations" : [
+        {
+          "description" : "Cowboy hat for every beetle. Includes Stag Pro.",
+          "displayName" : "Cowboy Hat",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "accessory.cowboy",
+      "referenceName" : "Cowboy Hat",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "STAGACCESSORY03",
+      "localizations" : [
+        {
+          "description" : "Red knit beanie for every beetle. Includes Stag Pro.",
+          "displayName" : "Red Beanie",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "accessory.beanie",
+      "referenceName" : "Red Beanie",
+      "type" : "NonConsumable"
     }
   ],
   "settings" : {
     "_applicationInternalID" : "",
+    "_askToBuyEnabled" : false,
+    "_billingGracePeriodEnabled" : false,
+    "_billingIssuesEnabled" : false,
     "_developerTeamID" : "248266742A",
+    "_disableDialogs" : false,
     "_failTransactionsEnabled" : false,
     "_lastSynchronizedDate" : 0,
     "_locale" : "en_US",
+    "_renewalBillingIssuesEnabled" : false,
     "_storefront" : "USA",
     "_storeKitErrors" : [
       {
-        "current" : null,
         "enabled" : false,
         "name" : "Load Products"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "Purchase"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "Verification"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "App Store Sync"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "Subscription Status"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "App Transaction"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "Manage Subscriptions Sheet"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "Refund Request Sheet"
       },
       {
-        "current" : null,
         "enabled" : false,
         "name" : "Offer Code Redeem Sheet"
       }
-    ]
+    ],
+    "_timeRate" : 0
   },
+  "subscriptionBundleGroups" : [
+
+  ],
   "subscriptionGroups" : [
 
   ],
+  "subscriptionSuiteGroups" : [
+
+  ],
   "version" : {
-    "major" : 4,
-    "minor" : 0
+    "major" : 6,
+    "minor" : 3
   }
 }
