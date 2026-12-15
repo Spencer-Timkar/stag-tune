@@ -130,6 +130,8 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+        // Sheets start a new presentation, so the equipped tint is applied again here.
+        .tint(appearance.accentText)
         .sheet(isPresented: $showingPro) {
             StagProView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory, requestedFeature: requestedFeature)
                 .presentationDetents([.medium, .large])
