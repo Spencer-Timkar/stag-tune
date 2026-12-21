@@ -151,27 +151,15 @@ struct CollectionView: View {
                 BottomStagGuide(tuned: tuned)
                     .frame(width: geometry.size.height * 1.16, height: geometry.size.height * 2.1)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                    .offset(y: -geometry.size.height * 1.0)
+                    // Leave headroom so open mandible tips clear the navigation bar.
+                    .offset(y: -geometry.size.height * 0.9)
             }
+            // Never fade the beetle: its layers are drawn separately, so any
+            // translucency shows the mandible bases through the body.
             .clipped()
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .overlay(alignment: .top) {
-                Label(tuned ? "Tap to release" : "Tap the beetle to tune", systemImage: tuned ? "tuningfork" : "hand.tap")
-                    .font(.caption.weight(.semibold))
-                    .textCase(.uppercase)
-                    .tracking(1.2)
-                    .foregroundStyle(tuned ? preview.accentText : preview.text.opacity(0.7))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(preview.background.opacity(0.72), in: Capsule())
-                    .padding(.top, 4)
-            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OpaqueButtonStyle())
         .environment(\.stagAppearance, preview)
         .accessibilityLabel("\(preview.beetle.rawValue.capitalized) beetle\(preview.accessory.map { " with \($0.name)" } ?? "")")
         .accessibilityValue(tuned ? "Showing tuned" : "Showing untuned")
@@ -230,7 +218,6 @@ struct CollectionView: View {
                                     .scaleEffect(curve ? 1 - distance * 0.28 : 1)
                                     .offset(y: curve ? drop : 0)
                                     .rotationEffect(.degrees(curve ? offset * 16 : 0))
-                                    .opacity(max(0, 1 - distance * 0.6))
                             }
                     }
                 }
@@ -268,7 +255,6 @@ struct CollectionView: View {
                         Image(systemName: "nosign").font(.title2)
                     }
                 }
-                .opacity(item.hasArt ? 1 : 0.35)
                 Circle()
                     .strokeBorder(isCentered ? preview.accent : preview.text.opacity(0.16), lineWidth: isCentered ? 2.5 : 1)
                 if isEquipped(item) {
@@ -290,7 +276,7 @@ struct CollectionView: View {
             .frame(width: size, height: size)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OpaqueButtonStyle())
         .accessibilityLabel(item.name)
         .accessibilityValue(status(for: item))
         .accessibilityAddTraits(isCentered ? .isSelected : [])

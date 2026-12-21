@@ -107,6 +107,11 @@ private struct StagArtwork: View {
     }
 }
 
+/// Shows no pressed-state dimming, so beetle artwork is never drawn translucent.
+struct OpaqueButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
 private struct BeetlePhotos: Sendable {
     let appearance: StagAppearance
     let body: UIImage
