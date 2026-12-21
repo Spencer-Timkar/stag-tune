@@ -13,13 +13,27 @@ struct TunerView: View {
     @AppStorage("reverseDirection") private var reverseDirection = false
     @AppStorage("equippedBeetle") private var equippedBeetle = "classic"
     @AppStorage("equippedAccessory") private var equippedAccessory = ""
+    // What the tuner last showed after verifying ownership. Used at launch until
+    // StoreKit answers, so the beetle is drawn on the first frame without a skin flash.
+    @AppStorage("displayedBeetle") private var displayedBeetle: String?
+    @AppStorage("displayedAccessory") private var displayedAccessory: String?
 
-    private var appearance: StagAppearance {
+    private var verifiedAppearance: StagAppearance {
         let (beetle, accessory) = purchases.ownership.effective(
             beetle: Beetle(rawValue: equippedBeetle) ?? .classic,
             accessory: Accessory(rawValue: equippedAccessory)
         )
         return StagAppearance(beetle: beetle, accessory: accessory)
+    }
+
+    private var appearance: StagAppearance {
+        guard purchases.entitlementCheckComplete else {
+            // Items can only be equipped once owned, so they are the best guess
+            // until a verified appearance has been recorded.
+            return StagAppearance(beetle: Beetle(rawValue: displayedBeetle ?? equippedBeetle) ?? .classic,
+                                  accessory: Accessory(rawValue: displayedAccessory ?? equippedAccessory))
+        }
+        return verifiedAppearance
     }
 
     @State private var showingSettings = false
@@ -53,8 +67,7 @@ struct TunerView: View {
             PitchWheelView(
                 engine: engine,
                 accidentalPreference: activeAccidentalPreference,
-                reverseDirection: activeReverseDirection,
-                artworkReady: purchases.entitlementCheckComplete
+                reverseDirection: activeReverseDirection
             )
             .ignoresSafeArea(.container, edges: .vertical)
 
@@ -119,6 +132,11 @@ struct TunerView: View {
         .onChange(of: reverseDirection) { _, _ in engine.update(configuration: configuration) }
         .onChange(of: engine.microphonePermissionResolved) { _, resolved in
             if resolved { scheduleSupportPromptIfNeeded() }
+        }
+        .onChange(of: appearance, initial: true) { _, shown in
+            guard purchases.entitlementCheckComplete else { return }
+            displayedBeetle = shown.beetle.rawValue
+            displayedAccessory = shown.accessory?.rawValue ?? ""
         }
         .onChange(of: purchases.entitlementCheckComplete) { _, complete in
             if complete {
@@ -433,7 +451,6 @@ private struct PitchWheelView: View {
     let engine: TunerEngine
     let accidentalPreference: AccidentalPreference
     let reverseDirection: Bool
-    let artworkReady: Bool
     @State private var displayedPitchPosition = 69.0
 
     private var pitchPosition: Double {
@@ -469,10 +486,7 @@ private struct PitchWheelView: View {
                 }
 
                 // The photographic beetle sits above the complete note layer.
-                // Resolve ownership first so launch decodes only the equipped artwork.
-                if artworkReady {
-                    BottomStagGuide(tuned: isTuned)
-                }
+                BottomStagGuide(tuned: isTuned)
                 centerGuide(size: size, cents: cents, tuned: isTuned)
             }
         }

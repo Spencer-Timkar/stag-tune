@@ -9,15 +9,22 @@ struct BottomStagGuide: View {
     var body: some View {
         Color.clear
             .overlay {
-                // Each prepared set is internally coherent; keep the last one until the next is ready.
-                if let photos {
-                    StagArtwork(photos: photos, tuned: tuned)
+                // Each prepared set is internally coherent; keep the last one until the next
+                // is ready. The first set loads synchronously so the beetle is never missing.
+                if let shown = photos ?? PhotoCache.shared.prepare(appearance) {
+                    StagArtwork(photos: shown, tuned: tuned)
                 }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: appearance) { [appearance] in
-                let result = await PhotoCache.shared.prepare(appearance)
+                if photos == nil {
+                    photos = PhotoCache.shared.prepare(appearance)
+                    return
+                }
+                let result = await Task.detached(priority: .userInitiated) {
+                    PhotoCache.shared.prepare(appearance)
+                }.value
                 guard !Task.isCancelled else { return }
                 photos = result
             }
@@ -120,21 +127,21 @@ private struct BeetlePhotos: Sendable {
     let hat: UIImage?
 }
 
-private actor PhotoCache {
+/// NSCache is thread-safe, so the first frame can load synchronously while
+/// later skin changes decode off the main thread.
+private final class PhotoCache: @unchecked Sendable {
     static let shared = PhotoCache()
     private let images = NSCache<NSString, UIImage>()
 
     init() { images.totalCostLimit = 32 * 1024 * 1024 }
 
     func prepare(_ appearance: StagAppearance) -> BeetlePhotos? {
-        guard !Task.isCancelled else { return nil }
         let id = appearance.beetle.rawValue
         let custom = appearance.beetle != .classic
         let body = custom ? image(id + "-body") : nil
         let jaw = custom ? image(id + "-jaw") : nil
         let complete = body != nil && jaw != nil
-        guard !Task.isCancelled,
-              let body = complete ? body : image("StagBody-v2"),
+        guard let body = complete ? body : image("StagBody-v2"),
               let jaw = complete ? jaw : image("StagMandible-v2"),
               let glow = image("StagGlow") else { return nil }
         let hat = appearance.accessory.flatMap { image($0.rawValue + "-accessory") }
