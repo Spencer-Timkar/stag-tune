@@ -26,6 +26,7 @@ final class PurchaseManager: ObservableObject {
     private var accountRevision = 0
     private var owner: UInt64?
     private var checkoutID: String?
+    private var checkoutUpdated = false
     private var pendingIDs = Set<String>()
     private var verifiedIDs: Set<String> = []
     private static let giftKey = "confirmedProAccessory"
@@ -34,8 +35,12 @@ final class PurchaseManager: ObservableObject {
         transactionListener = Task { [weak self] in
             for await result in Transaction.updates {
                 if case .verified(let transaction) = result, let self {
-                    guard transaction.productID != checkoutID else { continue }
+                    // An update ends the wait for approval, even while a retry of the same product is open.
                     if pendingIDs.remove(transaction.productID) != nil { message = nil }
+                    if transaction.productID == checkoutID {
+                        checkoutUpdated = true
+                        continue
+                    }
                     await deliver(transaction)
                 }
             }
@@ -60,13 +65,19 @@ final class PurchaseManager: ObservableObject {
     func purchase(_ productID: String) async {
         guard !busy, let product = products[productID], !verifiedIDs.contains(productID) else { return }
         if productID == CosmeticOwnership.proProductID && isPro { return }
-        if let hat = Accessory.allCases.first(where: { $0.productID == productID }) {
+        let hat = Accessory.allCases.first { $0.productID == productID }
+        if let hat {
             guard gift.permitsPayment, !ownership.owns(hat) else { return }
         }
         message = nil
         isPurchasing = true
-        checkoutID = productID
         defer { isPurchasing = false; checkoutID = nil }
+        if let hat, !(await hatPaymentAllowed(hat)) {
+            await refreshEntitlements()
+            return
+        }
+        checkoutID = productID
+        checkoutUpdated = false
         do {
             switch try await product.purchase() {
             case .success(.verified(let transaction)):
@@ -76,8 +87,11 @@ final class PurchaseManager: ObservableObject {
             case .success(.unverified):
                 message = "The App Store could not verify this purchase. Try restoring purchases."
             case .pending:
-                pendingIDs.insert(productID)
-                message = "Your purchase is awaiting approval."
+                // An approval delivered during this checkout has already settled the product.
+                if !checkoutUpdated {
+                    pendingIDs.insert(productID)
+                    message = "Your purchase is awaiting approval."
+                }
             case .userCancelled: break
             @unknown default: message = "Purchase status is unknown. Try restoring purchases."
             }
@@ -131,26 +145,22 @@ final class PurchaseManager: ObservableObject {
         defer { isPurchasing = false }
         do {
             try await AppStore.sync()
-            await refreshEntitlements()
-            message = isPro ? "Purchases restored." : "No purchases were found."
+            // Restore is the user's request to trust the App Store's entitlements as they are now.
+            pendingIDs.removeAll()
+            let restored = await refreshEntitlements()
+            message = restored.isEmpty ? "No purchases were found." : "Purchases restored."
         } catch {
             message = "Purchases could not be restored. Please try again."
         }
     }
 
-    func refreshEntitlements() async {
+    /// Returns the purchases it read, even when a newer refresh supersedes it.
+    @discardableResult
+    func refreshEntitlements() async -> Set<String> {
         revision += 1
         let request = revision
-        var ids = Set<String>()
-        var originalID: UInt64?
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result, transaction.revocationDate == nil,
-                  CosmeticOwnership.productIDs.contains(transaction.productID) else { continue }
-            guard transaction.productID != checkoutID, !pendingIDs.contains(transaction.productID) else { continue }
-            ids.insert(transaction.productID)
-            if transaction.productID == CosmeticOwnership.proProductID { originalID = transaction.originalID }
-        }
-        guard revision == request else { return }
+        let (ids, originalID) = await readEntitlements()
+        guard revision == request else { return ids }
         verifiedIDs = ids
         let previous = owner
         owner = originalID
@@ -159,11 +169,11 @@ final class PurchaseManager: ObservableObject {
         guard let originalID else {
             UserDefaults.standard.removeObject(forKey: Self.giftKey)
             setGift(.ineligible)
-            return
+            return ids
         }
         if gift == .claiming && previous == originalID {
             setGift(.claiming)
-            return
+            return ids
         }
         let cached = (previous == originalID ? gift.choice : nil) ?? cachedChoice(for: originalID)
         setGift(cached.map(GiftState.claimed) ?? .checking)
@@ -178,31 +188,61 @@ final class PurchaseManager: ObservableObject {
                 setGift(cached.map(GiftState.claimed) ?? .unavailable)
             }
         }
+        return ids
     }
 
-    /// A server-confirmed choice is shown at launch only for the same Pro purchase
-    /// and iCloud identity. It never opens a claim: claiming needs a fresh fetch.
+    private func readEntitlements() async -> (ids: Set<String>, proOwner: UInt64?) {
+        var ids = Set<String>()
+        var proOwner: UInt64?
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result, transaction.revocationDate == nil,
+                  CosmeticOwnership.productIDs.contains(transaction.productID),
+                  transaction.productID != checkoutID, !pendingIDs.contains(transaction.productID) else { continue }
+            ids.insert(transaction.productID)
+            if transaction.productID == CosmeticOwnership.proProductID { proOwner = transaction.originalID }
+        }
+        return (ids, proOwner)
+    }
+
+    /// Reads the App Store and iCloud directly before charging for a hat, so stale or
+    /// superseded state can never sell a hat the user may still claim for free.
+    private func hatPaymentAllowed(_ hat: Accessory) async -> Bool {
+        let (ids, proOwner) = await readEntitlements()
+        guard !ids.contains(hat.productID) else { return false }
+        guard let proOwner else { return true }
+        do {
+            guard let choice = try await store.fetch(originalID: proOwner) else { return false }
+            return choice != hat
+        } catch {
+            return false
+        }
+    }
+
+    /// A server-confirmed choice is shown at launch only for the same Pro purchase and
+    /// iCloud identity token. It never opens a claim: claiming needs a fresh fetch.
     private func cachedChoice(for originalID: UInt64) -> Accessory? {
-        guard let saved = UserDefaults.standard.dictionary(forKey: Self.giftKey),
+        guard let identity = Self.identity,
+              let saved = UserDefaults.standard.dictionary(forKey: Self.giftKey),
               saved["owner"] as? String == String(originalID),
-              saved["identity"] as? Data == Self.identity else { return nil }
+              saved["identity"] as? Data == identity else { return nil }
         return (saved["accessory"] as? String).flatMap(Accessory.init)
     }
 
     private func remember(_ choice: Accessory?, for originalID: UInt64) {
-        guard let choice else {
+        guard let choice, let identity = Self.identity else {
             UserDefaults.standard.removeObject(forKey: Self.giftKey)
             return
         }
         UserDefaults.standard.set(
-            ["owner": String(originalID), "accessory": choice.rawValue, "identity": Self.identity],
+            ["owner": String(originalID), "accessory": choice.rawValue, "identity": identity],
             forKey: Self.giftKey
         )
     }
 
-    private static var identity: Data {
+    /// Without an identity token two iCloud accounts look the same, so nothing is cached.
+    private static var identity: Data? {
         FileManager.default.ubiquityIdentityToken
-            .flatMap { try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true) } ?? Data()
+            .flatMap { try? NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true) }
     }
 
     private func setGift(_ state: GiftState) {
@@ -215,9 +255,15 @@ final class PurchaseManager: ObservableObject {
         let account = accountRevision
         setGift(.claiming)
         message = nil
-        await refreshEntitlements()
+        // Read the App Store directly: a superseded refresh could leave `owner` naming a
+        // previous Pro purchase, whose one-time gift must not be spent.
+        let (ids, current) = await readEntitlements()
         guard self.owner == owner, account == accountRevision, gift == .claiming else { return }
-        guard !ownership.owns(accessory) else { setGift(.available); return }
+        guard current == owner, !ids.contains(accessory.productID) else {
+            setGift(.checking)
+            await refreshEntitlements()
+            return
+        }
         do {
             let winner = try await store.claim(accessory, originalID: owner)
             guard self.owner == owner, account == accountRevision, gift == .claiming else { return }
