@@ -158,6 +158,25 @@ final class CosmeticOwnershipTests: XCTestCase {
         XCTAssertEqual(empty.shown(beetle: .ember, accessory: .topHat, last: (.classic, .topHat), gift: .ineligible).0, .classic)
     }
 
+    func testRefundIsJudgedByPurchaseSoARepurchaseSurvives() {
+        var history = PurchaseHistory()
+        history.record("beetle.jade", originalID: 1, refunded: true)
+        XCTAssertTrue(history.confirmsLoss(of: "beetle.jade", lastVerified: 1))
+        XCTAssertTrue(history.confirmsLoss(of: "beetle.jade", lastVerified: nil))
+        // Bought again as 2, which this partial history has not listed yet.
+        XCTAssertFalse(history.confirmsLoss(of: "beetle.jade", lastVerified: 2))
+        history.record("beetle.jade", originalID: 2, refunded: false)
+        XCTAssertFalse(history.confirmsLoss(of: "beetle.jade", lastVerified: 1))
+        history.record("beetle.jade", originalID: 2, refunded: true)
+        XCTAssertTrue(history.confirmsLoss(of: "beetle.jade", lastVerified: 2))
+        XCTAssertFalse(history.confirmsLoss(of: "beetle.ember", lastVerified: 3))
+    }
+
+    func testRefundedHatIsRemovedWhileICloudIsUnreachable() {
+        let pro = CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: nil, revokedIDs: ["accessory.cowboy"])
+        XCTAssertNil(pro.shown(beetle: .classic, accessory: .cowboy, last: (.classic, .cowboy), gift: .unavailable).1)
+    }
+
     func testIncludedHatStaysUntilICloudOrTheAppStoreConfirmsItIsGone() {
         let pro = CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: nil)
         func hat(_ ownership: CosmeticOwnership, _ gift: GiftState) -> Accessory? {

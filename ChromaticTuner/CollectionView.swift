@@ -92,19 +92,26 @@ struct CollectionView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
-                hero
-                    // The dial and its controls need about 360 pt; the beetle takes the rest.
-                    .frame(height: max(220, min(geometry.size.height * 0.52, geometry.size.height - 360)))
-                categoryPicker
-                    .padding(.top, 6)
-                dial(width: geometry.size.width)
-                details
-                    .padding(.horizontal, 20)
-                    // Names swap with the beetle; crossfading would overlap old and new text.
-                    .animation(nil, value: selected)
-                Spacer(minLength: 0)
+            // Fits without scrolling on most screens; small screens and large text scroll.
+            ScrollView {
+                VStack(spacing: 0) {
+                    hero
+                        // The dial and its controls need about 360 pt; the beetle takes the rest.
+                        .frame(height: max(190, min(geometry.size.height * 0.52, geometry.size.height - 360)))
+                    categoryPicker
+                        .padding(.top, 6)
+                    dial(width: geometry.size.width)
+                        // The dial has a fixed height, so its badges stop growing with the text.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    details
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
+                        // Names swap with the beetle; crossfading would overlap old and new text.
+                        .animation(nil, value: selected)
+                }
+                .frame(width: geometry.size.width)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .background {
             // Only the ambient colour eases; the beetle swaps instantly and is never faded.
@@ -116,7 +123,6 @@ struct CollectionView: View {
         .tint(preview.accentText)
         .navigationTitle("Collection")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
         .onAppear {
             guard !initialized else { return }
             initialized = true
@@ -320,21 +326,21 @@ struct CollectionView: View {
             .foregroundStyle(preview.accentText)
             action(for: selected)
                 .padding(.top, 4)
-            HStack(spacing: 20) {
-                if purchases.productLoadComplete && purchases.products.count < CosmeticOwnership.productIDs.count {
-                    Button("Retry App Store") { Task { await purchases.refreshStoreState() } }
-                }
-                Button("Restore Purchases") { Task { await purchases.restorePurchases() } }
-                    .disabled(purchases.busy)
-            }
-            .font(.footnote.weight(.semibold))
-            .frame(minHeight: 44)
             if let message = purchases.message {
                 Text(message)
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(preview.text.opacity(0.75))
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            HStack(spacing: 20) {
+                if purchases.productLoadComplete && purchases.products.count < CosmeticOwnership.productIDs.count {
+                    TextButton("Retry App Store") { Task { await purchases.refreshStoreState() } }
+                }
+                TextButton("Restore Purchases") { Task { await purchases.restorePurchases() } }
+                    .disabled(purchases.busy)
+            }
+            .font(.footnote.weight(.semibold))
         }
         .frame(maxWidth: .infinity)
     }
@@ -402,8 +408,7 @@ struct CollectionView: View {
                     Text("Sign in to iCloud or retry to check your included accessory")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
-                    Button("Retry") { Task { await purchases.refreshEntitlements() } }
-                        .frame(minHeight: 44)
+                    TextButton("Retry") { Task { await purchases.refreshEntitlements() } }
                 }
             default: ProgressView("Checking included accessory…").frame(minHeight: 50)
             }
@@ -420,6 +425,9 @@ struct CollectionView: View {
         Button(action: action) {
             Text(title)
                 .font(.headline)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .foregroundStyle(preview.buttonText)
                 .background(preview.accent, in: Capsule())

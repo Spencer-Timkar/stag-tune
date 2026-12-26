@@ -34,7 +34,7 @@ struct StagAppearance: Equatable, Sendable {
         switch beetle {
         case .classic: 6
         case .ember: 9.5
-        case .jade: 10
+        case .jade: 12
         case .glacier: 11.5
         }
     }

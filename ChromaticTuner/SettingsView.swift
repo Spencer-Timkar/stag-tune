@@ -323,8 +323,7 @@ struct StagProView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Button("Browse Collection") { showingCollection = true }
-                        .frame(minHeight: 44)
+                    TextButton("Browse Collection") { showingCollection = true }
                         .foregroundStyle(appearance.accentText)
 
                     if purchases.isPro {
@@ -352,23 +351,26 @@ struct StagProView: View {
                         }
                         .disabled(purchases.busy || purchases.isPro || proProduct == nil)
 
-                        if purchases.productLoadComplete && proProduct == nil {
-                            Button("Retry App Store Connection") {
-                                Task { await purchases.refreshStoreState() }
+                        // Each row is 44 pt tall, so rows need no gap to stay easy to tap.
+                        VStack(spacing: 0) {
+                            if purchases.productLoadComplete && proProduct == nil {
+                                TextButton("Retry App Store Connection") {
+                                    Task { await purchases.refreshStoreState() }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(appearance.accentText)
                             }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(appearance.accentText)
-                        }
 
-                        Button("Not now") { dismiss() }
-                            .font(.subheadline)
+                            TextButton("Not now") { dismiss() }
+                                .font(.subheadline)
+                                .foregroundStyle(appearance.text.opacity(0.58))
+
+                            TextButton("Restore Purchase") {
+                                Task { await purchases.restorePurchases() }
+                            }
+                            .font(.caption)
                             .foregroundStyle(appearance.text.opacity(0.58))
-
-                        Button("Restore Purchase") {
-                            Task { await purchases.restorePurchases() }
                         }
-                        .font(.caption)
-                        .foregroundStyle(appearance.text.opacity(0.58))
                     }
 
                     }

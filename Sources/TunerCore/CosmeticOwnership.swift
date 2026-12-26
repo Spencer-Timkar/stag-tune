@@ -39,6 +39,26 @@ public enum GiftState: Equatable, Sendable {
     }
 }
 
+/// Every purchase the App Store has reported, including refunded ones. An item refunded
+/// and bought again has two purchases, so refunds are judged per purchase, not per product.
+public struct PurchaseHistory: Sendable {
+    private var seen: [String: Set<UInt64>] = [:]
+    private var refunded: [String: Set<UInt64>] = [:]
+
+    public init() {}
+
+    public mutating func record(_ productID: String, originalID: UInt64, refunded isRefunded: Bool) {
+        seen[productID, default: []].insert(originalID)
+        if isRefunded { refunded[productID, default: []].insert(originalID) }
+    }
+
+    /// True only when no purchase of the product remains, including the one last verified here.
+    public func confirmsLoss(of productID: String, lastVerified: UInt64?) -> Bool {
+        guard let refunds = refunded[productID], seen[productID] == refunds else { return false }
+        return lastVerified.map(refunds.contains) ?? true
+    }
+}
+
 public struct CosmeticOwnership: Equatable, Sendable {
     public static let proProductID = "stagpro"
     public static let productIDs = Set(Beetle.allCases.compactMap(\.productID) + Accessory.allCases.map(\.productID) + [proProductID])
@@ -48,8 +68,8 @@ public struct CosmeticOwnership: Equatable, Sendable {
     public let hasDirectPro: Bool
     public let isPro: Bool
 
-    /// `revokedIDs` are purchases the App Store confirmed are gone. A purchase in neither
-    /// set is unknown: StoreKit can report nothing at all while it is still starting.
+    /// `verifiedIDs` are purchases verified now, or verified before and not known to be lost.
+    /// `revokedIDs` are purchases the App Store confirmed are gone.
     public init(verifiedIDs: Set<String>, claimed: Accessory?, revokedIDs: Set<String> = []) {
         purchases = verifiedIDs.intersection(Self.productIDs)
         revoked = revokedIDs.subtracting(purchases)
@@ -84,9 +104,9 @@ public struct CosmeticOwnership: Equatable, Sendable {
 
     private func isLost(_ accessory: Accessory, gift: GiftState) -> Bool {
         if owns(accessory) { return false }
-        guard hasDirectPro else {
-            return revoked.contains(accessory.productID) || revoked.contains(Self.proProductID)
-        }
+        // An owned hat can't be claimed, so a refunded one was never the included hat.
+        if revoked.contains(accessory.productID) { return true }
+        guard hasDirectPro else { return revoked.contains(Self.proProductID) }
         switch gift {
         case .available, .claimed, .signedOut: return true
         case .ineligible, .checking, .claiming, .unavailable: return false

@@ -32,10 +32,14 @@ final class PurchaseManager: ObservableObject {
     private var pendingIDs = Set<String>()
     private var verifiedIDs: Set<String> = []
     private var revokedIDs: Set<String> = []
+    private var deliveredRefunds = PurchaseHistory()
+    /// Set by Restore: the next refresh to finish treats the App Store's answer as complete.
+    private var synced = false
     private var recheckTask: Task<Void, Never>?
     private var recheckFinished = false
     private static let giftKey = "confirmedProAccessory"
-    private static let knownKey = "verifiedProducts"
+    private static let knownKey = "verifiedPurchases"
+    private static let proRequestKey = "proApprovalRequest"
 
     init() {
         transactionListener = Task { [weak self] in
@@ -43,6 +47,7 @@ final class PurchaseManager: ObservableObject {
                 if case .verified(let transaction) = result, let self {
                     // An update ends the wait for approval, even while a retry of the same product is open.
                     if pendingIDs.remove(transaction.productID) != nil { message = nil }
+                    if transaction.productID == CosmeticOwnership.proProductID { setProAwaitingApproval(false) }
                     if transaction.productID == checkoutID {
                         checkoutUpdated = true
                         continue
@@ -55,8 +60,8 @@ final class PurchaseManager: ObservableObject {
             for await _ in NotificationCenter.default.notifications(named: .CKAccountChanged) {
                 guard let self else { return }
                 accountRevision += 1
-                UserDefaults.standard.removeObject(forKey: Self.giftKey)
-                setGift(owner == nil ? .ineligible : .checking)
+                // Also posted when the same account changes status; its saved choice still holds.
+                setGift(owner.map { self.cachedChoice(for: $0).map(GiftState.claimed) ?? .checking } ?? .ineligible)
                 await refreshEntitlements()
             }
         }
@@ -79,7 +84,8 @@ final class PurchaseManager: ObservableObject {
         message = nil
         isPurchasing = true
         defer { isPurchasing = false; checkoutID = nil }
-        if let hat, !(await hatPaymentAllowed(hat)) {
+        if let hat, let reason = await reasonNotToSell(hat) {
+            message = reason
             await refreshEntitlements()
             return
         }
@@ -97,6 +103,7 @@ final class PurchaseManager: ObservableObject {
                 // An approval delivered during this checkout has already settled the product.
                 if !checkoutUpdated {
                     pendingIDs.insert(productID)
+                    if productID == CosmeticOwnership.proProductID { setProAwaitingApproval(true) }
                     message = "Your purchase is awaiting approval."
                 }
             case .userCancelled: break
@@ -116,6 +123,9 @@ final class PurchaseManager: ObservableObject {
 
     private func deliver(_ transaction: Transaction) async {
         guard CosmeticOwnership.productIDs.contains(transaction.productID) else { return }
+        if transaction.revocationDate != nil {
+            deliveredRefunds.record(transaction.productID, originalID: transaction.originalID, refunded: true)
+        }
         await refreshEntitlements()
         if transaction.revocationDate != nil || verifiedIDs.contains(transaction.productID) {
             await transaction.finish()
@@ -154,7 +164,9 @@ final class PurchaseManager: ObservableObject {
             try await AppStore.sync()
             // Restore is the user's request to trust the App Store's entitlements as they are now.
             pendingIDs.removeAll()
-            let restored = await refreshEntitlements(afterSync: true)
+            setProAwaitingApproval(false)
+            synced = true
+            let restored = await refreshEntitlements()
             message = restored.isEmpty ? "No purchases were found." : "Purchases restored."
         } catch {
             message = "Purchases could not be restored. Please try again."
@@ -163,22 +175,33 @@ final class PurchaseManager: ObservableObject {
 
     /// Returns the purchases it read, even when a newer refresh supersedes it.
     @discardableResult
-    func refreshEntitlements(afterSync: Bool = false) async -> Set<String> {
+    func refreshEntitlements() async -> Set<String> {
         revision += 1
         let request = revision
-        let (ids, originalID) = await readEntitlements()
-        // After a sync the App Store's answer is final; otherwise only a refund proves a loss.
-        let revoked = afterSync ? CosmeticOwnership.productIDs.subtracting(ids) : await readRevocations()
+        let current = await readEntitlements().purchases
+        let history = await readHistory()
+        let ids = Set(current.keys)
         guard revision == request else { return ids }
-        verifiedIDs = ids
-        revokedIDs = revoked.subtracting(ids)
-        recheckMissingPurchases()
+        // StoreKit can answer "no purchases" while it is still starting. A purchase verified
+        // before stays owned until it is refunded or Restore finishes without it.
+        let isFinal = synced
+        synced = false
+        let known = knownPurchases
+        let lost = CosmeticOwnership.productIDs.filter {
+            current[$0] == nil && (isFinal || history.confirmsLoss(of: $0, lastVerified: known[$0]))
+        }
+        let missing = known.filter { current[$0.key] == nil && !lost.contains($0.key) }
+        let purchases = current.merging(missing) { verified, _ in verified }
+        knownPurchases = purchases
+        verifiedIDs = Set(purchases.keys)
+        revokedIDs = lost
+        recheck(missing: !missing.isEmpty)
         let previous = owner
+        let originalID = purchases[CosmeticOwnership.proProductID]
         owner = originalID
         entitlementCheckComplete = true
         giftTask?.cancel()
         guard let originalID else {
-            UserDefaults.standard.removeObject(forKey: Self.giftKey)
             setGift(.ineligible)
             return ids
         }
@@ -203,13 +226,19 @@ final class PurchaseManager: ObservableObject {
         return ids
     }
 
-    /// StoreKit can answer "no purchases" while it is still starting, such as on a slow or
-    /// low-power launch. Ask again a few times before accepting that known purchases are gone.
-    private func recheckMissingPurchases() {
-        let known = Set(UserDefaults.standard.stringArray(forKey: Self.knownKey) ?? [])
-        let missing = known.subtracting(verifiedIDs).subtracting(revokedIDs)
-        UserDefaults.standard.set(verifiedIDs.union(missing).sorted(), forKey: Self.knownKey)
-        awaitingPurchases = !missing.isEmpty && !recheckFinished
+    /// The original transaction ID of each purchase verified on this device and not yet lost.
+    private var knownPurchases: [String: UInt64] {
+        get {
+            (UserDefaults.standard.dictionary(forKey: Self.knownKey) ?? [:])
+                .compactMapValues { ($0 as? String).flatMap(UInt64.init) }
+        }
+        set { UserDefaults.standard.set(newValue.mapValues(String.init), forKey: Self.knownKey) }
+    }
+
+    /// Asks StoreKit again a few times when it left out known purchases, so their
+    /// current state is confirmed soon after a slow or low-power launch.
+    private func recheck(missing: Bool) {
+        awaitingPurchases = missing && !recheckFinished
         guard awaitingPurchases, recheckTask == nil else { return }
         recheckTask = Task { [weak self] in
             for delay in [1, 3, 10] {
@@ -224,38 +253,73 @@ final class PurchaseManager: ObservableObject {
         }
     }
 
-    private func readRevocations() async -> Set<String> {
-        var ids = Set<String>()
-        for await case .verified(let transaction) in Transaction.all where transaction.revocationDate != nil {
-            ids.insert(transaction.productID)
+    private func readHistory() async -> PurchaseHistory {
+        var history = deliveredRefunds
+        for await case .verified(let transaction) in Transaction.all {
+            history.record(transaction.productID, originalID: transaction.originalID,
+                           refunded: transaction.revocationDate != nil)
         }
-        return ids
+        return history
     }
 
-    private func readEntitlements() async -> (ids: Set<String>, proOwner: UInt64?) {
-        var ids = Set<String>()
-        var proOwner: UInt64?
+    /// Verified purchases with their original transaction IDs, and whether the App Store
+    /// also lists a Stag Pro purchase it could not verify.
+    private func readEntitlements() async -> (purchases: [String: UInt64], hasUnverifiedPro: Bool) {
+        var purchases: [String: UInt64] = [:]
+        var hasUnverifiedPro = false
         for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result, transaction.revocationDate == nil,
+            guard case .verified(let transaction) = result else {
+                if result.unsafePayloadValue.productID == CosmeticOwnership.proProductID { hasUnverifiedPro = true }
+                continue
+            }
+            guard transaction.revocationDate == nil,
                   CosmeticOwnership.productIDs.contains(transaction.productID),
                   transaction.productID != checkoutID, !pendingIDs.contains(transaction.productID) else { continue }
-            ids.insert(transaction.productID)
-            if transaction.productID == CosmeticOwnership.proProductID { proOwner = transaction.originalID }
+            purchases[transaction.productID] = transaction.originalID
         }
-        return (ids, proOwner)
+        return (purchases, hasUnverifiedPro)
     }
 
     /// Reads the App Store and iCloud directly before charging for a hat, so stale or
     /// superseded state can never sell a hat the user may still claim for free.
-    private func hatPaymentAllowed(_ hat: Accessory) async -> Bool {
-        let (ids, proOwner) = await readEntitlements()
-        guard !ids.contains(hat.productID) else { return false }
-        guard let proOwner else { return true }
+    /// Returns what to tell the user, or nil when the hat may be sold.
+    private func reasonNotToSell(_ hat: Accessory) async -> String? {
+        // An approval that arrives during the read clears this, but the read may predate it.
+        let wasProAwaitingApproval = isProAwaitingApproval
+        let (purchases, hasUnverifiedPro) = await readEntitlements()
+        guard purchases[hat.productID] == nil else { return "You already own the \(hat.name)." }
+        // `owner` still names a Pro purchase that StoreKit has left out of this answer.
+        guard let proOwner = purchases[CosmeticOwnership.proProductID] ?? owner else {
+            if wasProAwaitingApproval {
+                return "Stag Pro is awaiting approval and includes a free hat, so you weren't charged. If it was declined, tap Restore Purchases."
+            }
+            if hasUnverifiedPro {
+                return "The App Store hasn't verified your Stag Pro, which includes a free hat, so you weren't charged. Try Restore Purchases."
+            }
+            return nil
+        }
         do {
-            guard let choice = try await store.fetch(originalID: proOwner) else { return false }
-            return choice != hat
+            guard let choice = try await store.fetch(originalID: proOwner) else {
+                return "Your Stag Pro includes a free hat. Claim it before buying another."
+            }
+            return choice == hat ? "You already own the \(hat.name)." : nil
         } catch {
-            return false
+            return "Your included hat couldn't be checked in iCloud, so you weren't charged. Check your connection and try again."
+        }
+    }
+
+    /// Remembered across launches because StoreKit does not list purchases awaiting approval.
+    /// Ask to Buy requests expire after 24 hours, and a declined one is never reported.
+    private var isProAwaitingApproval: Bool {
+        guard let since = UserDefaults.standard.dictionary(forKey: Self.proRequestKey)?["since"] as? Date else { return false }
+        return Date().timeIntervalSince(since) < 24 * 60 * 60
+    }
+
+    private func setProAwaitingApproval(_ waiting: Bool) {
+        if waiting {
+            UserDefaults.standard.set(["since": Date()], forKey: Self.proRequestKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.proRequestKey)
         }
     }
 
@@ -298,9 +362,12 @@ final class PurchaseManager: ObservableObject {
         message = nil
         // Read the App Store directly: a superseded refresh could leave `owner` naming a
         // previous Pro purchase, whose one-time gift must not be spent.
-        let (ids, current) = await readEntitlements()
+        let current = await readEntitlements().purchases
         guard self.owner == owner, account == accountRevision, gift == .claiming else { return }
-        guard current == owner, !ids.contains(accessory.productID) else {
+        guard current[CosmeticOwnership.proProductID] == owner, current[accessory.productID] == nil else {
+            if current[CosmeticOwnership.proProductID] == nil {
+                message = "The App Store hasn't confirmed your Stag Pro yet. Try again in a moment."
+            }
             setGift(.checking)
             await refreshEntitlements()
             return
