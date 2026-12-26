@@ -28,6 +28,16 @@ struct StagAppearance: Equatable, Sendable {
         }
     }
 
+    /// How far each jaw stays open when tuned. Broad or hooked jaws stop sooner,
+    /// leaving the same gap around the note as Classic's.
+    var tunedJawAngle: Double {
+        switch beetle {
+        case .classic, .glacier: 6
+        case .ember: 9.5
+        case .jade: 10
+        }
+    }
+
     /// Rotates the violet (273°) tuned glow to this beetle's accent hue.
     var glowHueShift: Double {
         switch beetle {

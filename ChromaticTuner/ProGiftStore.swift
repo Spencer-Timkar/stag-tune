@@ -6,8 +6,8 @@ import MachO
 import TunerCore
 
 actor ProGiftStore {
-    private enum StoreError: Error {
-        case accountUnavailable, invalidClaim
+    enum StoreError: Error {
+        case signedOut, accountUnavailable, invalidClaim
     }
 
     private static let recordType = "ProAccessoryClaim"
@@ -55,8 +55,12 @@ actor ProGiftStore {
         expectedAccount: CKRecord.ID? = nil,
         operation: (CKDatabase, CKRecord.ID) async throws -> Value
     ) async throws -> Value {
-        guard let container = Self.container,
-              try await container.accountStatus() == .available else { throw StoreError.accountUnavailable }
+        guard let container = Self.container else { throw StoreError.accountUnavailable }
+        switch try await container.accountStatus() {
+        case .available: break
+        case .noAccount: throw StoreError.signedOut
+        default: throw StoreError.accountUnavailable
+        }
         let account = try await container.userRecordID()
         if let expectedAccount, account != expectedAccount { throw StoreError.accountUnavailable }
         try Task.checkCancellation()

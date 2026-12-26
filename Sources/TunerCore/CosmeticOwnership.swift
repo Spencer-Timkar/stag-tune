@@ -25,7 +25,7 @@ public enum Accessory: String, CaseIterable, Sendable {
 }
 
 public enum GiftState: Equatable, Sendable {
-    case ineligible, checking, available, claiming, claimed(Accessory), unavailable
+    case ineligible, checking, available, claiming, claimed(Accessory), unavailable, signedOut
 
     public var choice: Accessory? {
         if case .claimed(let item) = self { return item }
@@ -43,12 +43,16 @@ public struct CosmeticOwnership: Equatable, Sendable {
     public static let proProductID = "stagpro"
     public static let productIDs = Set(Beetle.allCases.compactMap(\.productID) + Accessory.allCases.map(\.productID) + [proProductID])
     private let purchases: Set<String>
+    private let revoked: Set<String>
     private let gift: Accessory?
     public let hasDirectPro: Bool
     public let isPro: Bool
 
-    public init(verifiedIDs: Set<String>, claimed: Accessory?) {
+    /// `revokedIDs` are purchases the App Store confirmed are gone. A purchase in neither
+    /// set is unknown: StoreKit can report nothing at all while it is still starting.
+    public init(verifiedIDs: Set<String>, claimed: Accessory?, revokedIDs: Set<String> = []) {
         purchases = verifiedIDs.intersection(Self.productIDs)
+        revoked = revokedIDs.subtracting(purchases)
         hasDirectPro = purchases.contains(Self.proProductID)
         isPro = !purchases.isEmpty
         gift = hasDirectPro ? claimed : nil
@@ -62,7 +66,30 @@ public struct CosmeticOwnership: Equatable, Sendable {
         gift == accessory || purchases.contains(accessory.productID)
     }
 
-    public func effective(beetle: Beetle, accessory: Accessory?) -> (Beetle, Accessory?) {
-        (owns(beetle) ? beetle : .classic, accessory.flatMap { owns($0) ? $0 : nil })
+    /// What to draw: equipped items that are owned, otherwise the last verified look
+    /// until its loss is confirmed. This only affects drawing and never grants an item.
+    public func shown(
+        beetle: Beetle, accessory: Accessory?,
+        last: (beetle: Beetle, accessory: Accessory?), gift: GiftState
+    ) -> (Beetle, Accessory?) {
+        let shownBeetle = owns(beetle) ? beetle : isLost(last.beetle) ? .classic : last.beetle
+        guard let accessory else { return (shownBeetle, nil) }
+        if owns(accessory) { return (shownBeetle, accessory) }
+        return (shownBeetle, last.accessory.flatMap { isLost($0, gift: gift) ? nil : $0 })
+    }
+
+    private func isLost(_ beetle: Beetle) -> Bool {
+        beetle.productID.map(revoked.contains) ?? false
+    }
+
+    private func isLost(_ accessory: Accessory, gift: GiftState) -> Bool {
+        if owns(accessory) { return false }
+        guard hasDirectPro else {
+            return revoked.contains(accessory.productID) || revoked.contains(Self.proProductID)
+        }
+        switch gift {
+        case .available, .claimed, .signedOut: return true
+        case .ineligible, .checking, .claiming, .unavailable: return false
+        }
     }
 }

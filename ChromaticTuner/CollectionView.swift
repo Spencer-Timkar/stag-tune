@@ -368,7 +368,7 @@ struct CollectionView: View {
         if case .accessory = item, !purchases.gift.permitsPayment {
             switch purchases.gift {
             case .available: return "Included with your Stag Pro"
-            case .unavailable: return "Check iCloud"
+            case .unavailable, .signedOut: return "Check iCloud"
             default: return "Checking…"
             }
         }
@@ -397,7 +397,7 @@ struct CollectionView: View {
         } else if case .accessory(_, let hat?) = item, !purchases.gift.permitsPayment {
             switch purchases.gift {
             case .available: primary("Claim free") { confirmation = hat }
-            case .unavailable:
+            case .unavailable, .signedOut:
                 VStack(spacing: 4) {
                     Text("Sign in to iCloud or retry to check your included accessory")
                         .font(.footnote)

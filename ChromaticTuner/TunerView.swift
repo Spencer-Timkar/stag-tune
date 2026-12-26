@@ -19,22 +19,20 @@ struct TunerView: View {
     @AppStorage("displayedBeetle") private var displayedBeetle: String?
     @AppStorage("displayedAccessory") private var displayedAccessory: String?
 
-    private var verifiedAppearance: StagAppearance {
-        let (beetle, accessory) = purchases.ownership.effective(
+    private var appearance: StagAppearance {
+        // Items can only be equipped once owned, so they are the best guess
+        // until a verified appearance has been recorded.
+        let last = (beetle: Beetle(rawValue: displayedBeetle ?? equippedBeetle) ?? .classic,
+                    accessory: Accessory(rawValue: displayedAccessory ?? equippedAccessory))
+        guard purchases.entitlementCheckComplete else {
+            return StagAppearance(beetle: last.beetle, accessory: last.accessory)
+        }
+        let (beetle, accessory) = purchases.ownership.shown(
             beetle: Beetle(rawValue: equippedBeetle) ?? .classic,
-            accessory: Accessory(rawValue: equippedAccessory)
+            accessory: Accessory(rawValue: equippedAccessory),
+            last: last, gift: purchases.gift
         )
         return StagAppearance(beetle: beetle, accessory: accessory)
-    }
-
-    private var appearance: StagAppearance {
-        guard purchases.entitlementCheckComplete else {
-            // Items can only be equipped once owned, so they are the best guess
-            // until a verified appearance has been recorded.
-            return StagAppearance(beetle: Beetle(rawValue: displayedBeetle ?? equippedBeetle) ?? .classic,
-                                  accessory: Accessory(rawValue: displayedAccessory ?? equippedAccessory))
-        }
-        return verifiedAppearance
     }
 
     @State private var showingSettings = false
@@ -140,14 +138,13 @@ struct TunerView: View {
             displayedAccessory = shown.accessory?.rawValue ?? ""
         }
         .onChange(of: purchases.entitlementCheckComplete) { _, complete in
-            if complete {
-                enforceFreeDefaultsIfNeeded()
-                scheduleSupportPromptIfNeeded()
-            }
+            if complete { scheduleSupportPromptIfNeeded() }
+        }
+        .onChange(of: purchases.awaitingPurchases) { _, awaiting in
+            if !awaiting { scheduleSupportPromptIfNeeded() }
         }
         .onChange(of: purchases.isPro) { _, isPro in
             if isPro { showingSupportPrompt = false }
-            enforceFreeDefaultsIfNeeded()
             engine.update(configuration: configuration)
         }
         .onChange(of: scenePhase, initial: true) { previous, phase in
@@ -175,19 +172,9 @@ struct TunerView: View {
         .tint(appearance.accentText)
     }
 
-    private func enforceFreeDefaultsIfNeeded() {
-        guard purchases.entitlementCheckComplete,
-              engine.microphonePermissionResolved,
-              !engine.microphoneDenied,
-              !purchases.isPro else { return }
-        referencePitch = 440
-        tolerance = 10
-        accidentalPreference = AccidentalPreference.automatic.rawValue
-        reverseDirection = false
-    }
-
     private func scheduleSupportPromptIfNeeded() {
         guard purchases.entitlementCheckComplete,
+              !purchases.awaitingPurchases,
               !purchases.isPro,
               !hasPresentedSupportPrompt else { return }
         hasPresentedSupportPrompt = true

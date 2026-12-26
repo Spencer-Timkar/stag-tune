@@ -9,6 +9,8 @@ final class PurchaseManager: ObservableObject {
     @Published private(set) var ownership = CosmeticOwnership(verifiedIDs: [], claimed: nil)
     @Published private(set) var gift: GiftState = .ineligible
     @Published private(set) var entitlementCheckComplete = false
+    /// Purchases verified before are missing without a refund, so StoreKit may still be starting.
+    @Published private(set) var awaitingPurchases = false
     @Published private(set) var isLoadingProducts = false
     @Published private(set) var productLoadComplete = false
     @Published private(set) var isPurchasing = false
@@ -29,7 +31,11 @@ final class PurchaseManager: ObservableObject {
     private var checkoutUpdated = false
     private var pendingIDs = Set<String>()
     private var verifiedIDs: Set<String> = []
+    private var revokedIDs: Set<String> = []
+    private var recheckTask: Task<Void, Never>?
+    private var recheckFinished = false
     private static let giftKey = "confirmedProAccessory"
+    private static let knownKey = "verifiedProducts"
 
     init() {
         transactionListener = Task { [weak self] in
@@ -60,6 +66,7 @@ final class PurchaseManager: ObservableObject {
         transactionListener?.cancel()
         accountListener?.cancel()
         giftTask?.cancel()
+        recheckTask?.cancel()
     }
 
     func purchase(_ productID: String) async {
@@ -147,7 +154,7 @@ final class PurchaseManager: ObservableObject {
             try await AppStore.sync()
             // Restore is the user's request to trust the App Store's entitlements as they are now.
             pendingIDs.removeAll()
-            let restored = await refreshEntitlements()
+            let restored = await refreshEntitlements(afterSync: true)
             message = restored.isEmpty ? "No purchases were found." : "Purchases restored."
         } catch {
             message = "Purchases could not be restored. Please try again."
@@ -156,12 +163,16 @@ final class PurchaseManager: ObservableObject {
 
     /// Returns the purchases it read, even when a newer refresh supersedes it.
     @discardableResult
-    func refreshEntitlements() async -> Set<String> {
+    func refreshEntitlements(afterSync: Bool = false) async -> Set<String> {
         revision += 1
         let request = revision
         let (ids, originalID) = await readEntitlements()
+        // After a sync the App Store's answer is final; otherwise only a refund proves a loss.
+        let revoked = afterSync ? CosmeticOwnership.productIDs.subtracting(ids) : await readRevocations()
         guard revision == request else { return ids }
         verifiedIDs = ids
+        revokedIDs = revoked.subtracting(ids)
+        recheckMissingPurchases()
         let previous = owner
         owner = originalID
         entitlementCheckComplete = true
@@ -185,8 +196,38 @@ final class PurchaseManager: ObservableObject {
                 setGift(choice.map(GiftState.claimed) ?? .available)
             } catch {
                 guard let self, revision == request, !Task.isCancelled else { return }
-                setGift(cached.map(GiftState.claimed) ?? .unavailable)
+                let missing: GiftState = if case ProGiftStore.StoreError.signedOut = error { .signedOut } else { .unavailable }
+                setGift(cached.map(GiftState.claimed) ?? missing)
             }
+        }
+        return ids
+    }
+
+    /// StoreKit can answer "no purchases" while it is still starting, such as on a slow or
+    /// low-power launch. Ask again a few times before accepting that known purchases are gone.
+    private func recheckMissingPurchases() {
+        let known = Set(UserDefaults.standard.stringArray(forKey: Self.knownKey) ?? [])
+        let missing = known.subtracting(verifiedIDs).subtracting(revokedIDs)
+        UserDefaults.standard.set(verifiedIDs.union(missing).sorted(), forKey: Self.knownKey)
+        awaitingPurchases = !missing.isEmpty && !recheckFinished
+        guard awaitingPurchases, recheckTask == nil else { return }
+        recheckTask = Task { [weak self] in
+            for delay in [1, 3, 10] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, !Task.isCancelled else { return }
+                if awaitingPurchases { await refreshEntitlements() }
+                if !awaitingPurchases { break }
+            }
+            guard let self else { return }
+            recheckFinished = true
+            awaitingPurchases = false
+        }
+    }
+
+    private func readRevocations() async -> Set<String> {
+        var ids = Set<String>()
+        for await case .verified(let transaction) in Transaction.all where transaction.revocationDate != nil {
+            ids.insert(transaction.productID)
         }
         return ids
     }
@@ -247,7 +288,7 @@ final class PurchaseManager: ObservableObject {
 
     private func setGift(_ state: GiftState) {
         gift = state
-        ownership = CosmeticOwnership(verifiedIDs: verifiedIDs, claimed: state.choice)
+        ownership = CosmeticOwnership(verifiedIDs: verifiedIDs, claimed: state.choice, revokedIDs: revokedIDs)
     }
 
     func claim(_ accessory: Accessory) async {

@@ -36,6 +36,8 @@ private struct StagArtwork: View {
     let photos: BeetlePhotos
     let tuned: Bool
 
+    private var jawAngle: Double { 20 - clasp * (20 - photos.appearance.tunedJawAngle) }
+
     private var clasp: Double {
         // Keep the mandibles completely still until the pitch enters the
         // accepted tuning window, then close them in one locking motion.
@@ -51,13 +53,13 @@ private struct StagArtwork: View {
                 ZStack {
                     photographicMandible(mirrored: false, size: geometry.size)
                         .rotationEffect(
-                            .degrees(-20 + clasp * 14),
+                            .degrees(-jawAngle),
                             anchor: UnitPoint(x: 0.49, y: 0.91)
                         )
 
                     photographicMandible(mirrored: true, size: geometry.size)
                         .rotationEffect(
-                            .degrees(20 - clasp * 14),
+                            .degrees(jawAngle),
                             anchor: UnitPoint(x: 0.51, y: 0.91)
                         )
 
@@ -147,6 +149,10 @@ private final class PhotoCache: @unchecked Sendable {
     func prepare(_ appearance: StagAppearance) -> BeetlePhotos? {
         let id = appearance.beetle.rawValue
         let custom = appearance.beetle != .classic
+        // Decode the layers side by side; the first frame waits for all of them.
+        let layers = (custom ? [id + "-body", id + "-jaw"] : ["StagBody-v2", "StagMandible-v2"])
+            + ["StagGlow"] + (appearance.accessory.map { [$0.rawValue + "-accessory"] } ?? [])
+        DispatchQueue.concurrentPerform(iterations: layers.count) { _ = image(layers[$0]) }
         let body = custom ? image(id + "-body") : nil
         let jaw = custom ? image(id + "-jaw") : nil
         let complete = body != nil && jaw != nil
