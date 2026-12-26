@@ -119,6 +119,15 @@ struct OpaqueButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
+/// Press feedback by scale only, so artwork stays fully opaque while pressed.
+struct PressScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(StagMotion.press, value: configuration.isPressed)
+    }
+}
+
 private struct BeetlePhotos: Sendable {
     let appearance: StagAppearance
     let body: UIImage

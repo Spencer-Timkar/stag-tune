@@ -187,7 +187,7 @@ struct SettingsView: View {
                 Text(value)
                     .foregroundStyle(.secondary)
                 Text("PRO")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(appearance.accentText)
                     .padding(.horizontal, 7)
@@ -289,6 +289,8 @@ struct StagProView: View {
                                 .foregroundStyle(appearance.text.opacity(0.7))
                                 .frame(width: 34, height: 34)
                                 .background(appearance.text.opacity(0.06), in: Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Close")
                     }

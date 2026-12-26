@@ -43,6 +43,24 @@ struct StagAppearance: Equatable, Sendable {
     }
 }
 
+/// Shared motion values so every screen moves with the same curves.
+enum StagMotion {
+    /// Strong ease-out (0.23, 1, 0.32, 1): starts fast, so the response feels immediate.
+    static func easeOut(_ duration: Double) -> Animation {
+        .timingCurve(0.23, 1, 0.32, 1, duration: duration)
+    }
+
+    static let enter = easeOut(0.35)
+    static let exit = easeOut(0.2)
+    static let press = easeOut(0.16)
+    /// Ambient colour following a beetle change; the beetle itself switches instantly.
+    static let palette = easeOut(0.28)
+    /// Selection indicators moving between options.
+    static let select = Animation.spring(duration: 0.35, bounce: 0.15)
+    /// A small confirmation, such as the equipped checkmark arriving.
+    static let confirm = Animation.spring(duration: 0.45, bounce: 0.25)
+}
+
 private extension Color {
     init(rgb: Int) {
         self.init(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)

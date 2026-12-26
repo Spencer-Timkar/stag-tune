@@ -4,6 +4,7 @@ import TunerCore
 
 struct TunerView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine = TunerEngine()
     @StateObject private var purchases = PurchaseManager()
     @AppStorage("referencePitch") private var referencePitch = 440.0
@@ -100,18 +101,18 @@ struct TunerView: View {
             if showingSupportPrompt && engine.microphonePermissionResolved && !engine.microphoneDenied {
                 LaunchProPrompt(
                     openPro: {
-                        withAnimation(.easeOut(duration: 0.18)) {
+                        withAnimation(StagMotion.exit) {
                             showingSupportPrompt = false
                         }
                         showingLaunchPro = true
                     },
                     dismiss: {
-                        withAnimation(.easeOut(duration: 0.18)) {
+                        withAnimation(StagMotion.exit) {
                             showingSupportPrompt = false
                         }
                     }
                 )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 .zIndex(10)
             }
         }
@@ -194,7 +195,7 @@ struct TunerView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1_200))
             guard !purchases.isPro else { return }
-            withAnimation(.easeOut(duration: 0.24)) {
+            withAnimation(StagMotion.enter) {
                 showingSupportPrompt = true
             }
         }
@@ -227,13 +228,15 @@ private struct TunerHeaderBar: View {
             if !isPro {
                 Button(action: openPro) {
                     Text("PRO")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .tracking(1.4)
                         .foregroundStyle(appearance.accentText)
                         .padding(.horizontal, 12)
                         .frame(height: 32)
                         .background(appearance.accent.opacity(0.1), in: Capsule())
                         .overlay(Capsule().stroke(appearance.accent.opacity(0.4), lineWidth: 1))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Upgrade to Stag Pro")
                 .padding(.trailing, 8)
@@ -262,7 +265,7 @@ private struct StatusReadout: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(engine.status.uppercased())
-                .font(.system(size: 10, weight: .semibold, design: .default))
+                .font(.system(size: 11, weight: .semibold, design: .default))
                 .tracking(2)
                 .foregroundStyle(statusColor.opacity(0.9))
             Spacer()
@@ -316,8 +319,8 @@ private struct TunerFooter: View {
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
             } else {
                 Text("LISTENING")
-                    .font(.system(size: 10, weight: .medium, design: .default))
-                    .tracking(1.6)
+                    .font(.system(size: 11, weight: .medium, design: .default))
+                    .tracking(0.8)
             }
         }
         .foregroundStyle(appearance.text.opacity(0.68))
@@ -385,7 +388,7 @@ private struct LaunchProPrompt: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("LOVE THE APP?")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .tracking(1.6)
                         .foregroundStyle(appearance.text)
                     Text("Consider supporting Stag by upgrading to Stag Pro.")
@@ -396,24 +399,29 @@ private struct LaunchProPrompt: View {
 
                 Spacer(minLength: 4)
 
-                Button("STAG PRO", action: openPro)
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(appearance.accentText)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 9)
-                    .background(appearance.accent.opacity(0.13), in: Capsule())
+                Button(action: openPro) {
+                    Text("STAG PRO")
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(appearance.accentText)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(appearance.accent.opacity(0.13), in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
 
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(appearance.text.opacity(0.68))
-                        .frame(width: 26, height: 26)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Dismiss")
             }
             .padding(.leading, 15)
-            .padding(.trailing, 8)
+            .padding(.trailing, 2)
             .padding(.vertical, 12)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
             .overlay(
@@ -427,7 +435,9 @@ private struct LaunchProPrompt: View {
             .gesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { value in
-                        dragOffset = max(0, value.translation.height)
+                        let height = value.translation.height
+                        // Upward drags meet rising resistance instead of a hard stop.
+                        dragOffset = height >= 0 ? height : height / (1 - height / 60)
                     }
                     .onEnded { value in
                         if value.translation.height > 36 || value.predictedEndTranslation.height > 80 {

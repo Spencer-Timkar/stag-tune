@@ -8,6 +8,7 @@ import UIKit
 struct CollectionView: View {
     @Environment(\.stagAppearance) private var equipped
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pickerSelection
     @ObservedObject var purchases: PurchaseManager
     @Binding var equippedBeetle: String
     @Binding var equippedAccessory: String
@@ -18,6 +19,7 @@ struct CollectionView: View {
     @State private var tuned = false
     @State private var confirmation: Accessory?
     @State private var initialized = false
+    @State private var equips = 0
 
     private static let medallion: CGFloat = 80
 
@@ -99,10 +101,17 @@ struct CollectionView: View {
                 dial(width: geometry.size.width)
                 details
                     .padding(.horizontal, 20)
+                    // Names swap with the beetle; crossfading would overlap old and new text.
+                    .animation(nil, value: selected)
                 Spacer(minLength: 0)
             }
         }
-        .background(preview.gradient.ignoresSafeArea())
+        .background {
+            // Only the ambient colour eases; the beetle swaps instantly and is never faded.
+            preview.gradient
+                .ignoresSafeArea()
+                .animation(reduceMotion ? nil : StagMotion.palette, value: preview.beetle)
+        }
         .foregroundStyle(preview.text)
         .tint(preview.accentText)
         .navigationTitle("Collection")
@@ -129,6 +138,7 @@ struct CollectionView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: centered)
+        .sensoryFeedback(.success, trigger: equips)
         .task { await purchases.refreshStoreState() }
         .alert("Claim \(confirmation?.name ?? "")?", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
@@ -144,7 +154,8 @@ struct CollectionView: View {
 
     private var hero: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { tuned.toggle() }
+            // The artwork animates the clasp with its own curve.
+            tuned.toggle()
         } label: {
             GeometryReader { geometry in
                 // Same renderer as the tuner, drawn larger and cropped to the head and jaws.
@@ -180,12 +191,24 @@ struct CollectionView: View {
                         .padding(.horizontal, 18)
                         .frame(minHeight: 44)
                         .foregroundStyle(category == item ? preview.buttonText : preview.text.opacity(0.78))
-                        .background(category == item ? preview.accent : preview.text.opacity(0.08), in: Capsule())
+                        .background {
+                            Capsule()
+                                .fill(preview.text.opacity(0.08))
+                                .matchedGeometryEffect(id: item, in: pickerSelection)
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(category == item ? .isSelected : [])
             }
         }
+        .background {
+            // One pill that slides behind every label, so no label is covered on the way.
+            Capsule()
+                .fill(preview.accent)
+                .matchedGeometryEffect(id: category, in: pickerSelection, isSource: false)
+        }
+        // Scoped to the picker so the dial's items swap without crossfading.
+        .animation(reduceMotion ? nil : StagMotion.select, value: category)
     }
 
     private func dial(width: CGFloat) -> some View {
@@ -262,6 +285,7 @@ struct CollectionView: View {
                         .font(.body.weight(.bold))
                         .foregroundStyle(preview.accent, preview.background)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.85, anchor: .topTrailing).combined(with: .opacity))
                         .accessibilityHidden(true)
                 } else if !owned(item) {
                     Image(systemName: "lock.fill")
@@ -276,7 +300,7 @@ struct CollectionView: View {
             .frame(width: size, height: size)
             .contentShape(Circle())
         }
-        .buttonStyle(OpaqueButtonStyle())
+        .buttonStyle(PressScaleButtonStyle())
         .accessibilityLabel(item.name)
         .accessibilityValue(status(for: item))
         .accessibilityAddTraits(isCentered ? .isSelected : [])
@@ -361,10 +385,13 @@ struct CollectionView: View {
                 Text("Wearing now").font(.footnote).foregroundStyle(preview.text.opacity(0.7)).frame(minHeight: 50)
             } else {
                 primary("Equip") {
-                    switch item {
-                    case .beetle(let value): equippedBeetle = value.rawValue
-                    case .accessory(_, let value): equippedAccessory = value?.rawValue ?? ""
+                    withAnimation(reduceMotion ? nil : StagMotion.confirm) {
+                        switch item {
+                        case .beetle(let value): equippedBeetle = value.rawValue
+                        case .accessory(_, let value): equippedAccessory = value?.rawValue ?? ""
+                        }
                     }
+                    equips += 1
                 }
             }
         } else if case .accessory(_, let hat?) = item, !purchases.gift.permitsPayment {
