@@ -32,9 +32,10 @@ struct StagAppearance: Equatable, Sendable {
     /// leaving the same gap around the note as Classic's.
     var tunedJawAngle: Double {
         switch beetle {
-        case .classic, .glacier: 6
+        case .classic: 6
         case .ember: 9.5
         case .jade: 10
+        case .glacier: 11.5
         }
     }
 
