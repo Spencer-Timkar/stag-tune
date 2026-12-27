@@ -37,7 +37,7 @@ final class PurchaseManager: ObservableObject {
     private var synced = false
     private var recheckTask: Task<Void, Never>?
     private var recheckFinished = false
-    private static let giftKey = "confirmedProAccessory"
+    private static let giftKey = "confirmedProBeetle"
     private static let knownKey = "verifiedPurchases"
     private static let proRequestKey = "proApprovalRequest"
 
@@ -77,14 +77,14 @@ final class PurchaseManager: ObservableObject {
     func purchase(_ productID: String) async {
         guard !busy, let product = products[productID], !verifiedIDs.contains(productID) else { return }
         if productID == CosmeticOwnership.proProductID && isPro { return }
-        let hat = Accessory.allCases.first { $0.productID == productID }
-        if let hat {
-            guard gift.permitsPayment, !ownership.owns(hat) else { return }
+        let beetle = Beetle.allCases.first { $0.productID == productID }
+        if let beetle {
+            guard gift.permitsBeetlePayment, !ownership.owns(beetle) else { return }
         }
         message = nil
         isPurchasing = true
         defer { isPurchasing = false; checkoutID = nil }
-        if let hat, let reason = await reasonNotToSell(hat) {
+        if let beetle, let reason = await reasonNotToSell(beetle) {
             message = reason
             await refreshEntitlements()
             return
@@ -280,31 +280,31 @@ final class PurchaseManager: ObservableObject {
         return (purchases, hasUnverifiedPro)
     }
 
-    /// Reads the App Store and iCloud directly before charging for a hat, so stale or
-    /// superseded state can never sell a hat the user may still claim for free.
-    /// Returns what to tell the user, or nil when the hat may be sold.
-    private func reasonNotToSell(_ hat: Accessory) async -> String? {
+    /// Reads the App Store and iCloud directly before charging for a beetle, so stale or
+    /// superseded state can never sell a beetle the user may still claim for free.
+    /// Returns what to tell the user, or nil when the beetle may be sold.
+    private func reasonNotToSell(_ beetle: Beetle) async -> String? {
         // An approval that arrives during the read clears this, but the read may predate it.
         let wasProAwaitingApproval = isProAwaitingApproval
         let (purchases, hasUnverifiedPro) = await readEntitlements()
-        guard purchases[hat.productID] == nil else { return "You already own the \(hat.name)." }
+        if let id = beetle.productID, purchases[id] != nil { return "You already own \(beetle.name)." }
         // `owner` still names a Pro purchase that StoreKit has left out of this answer.
         guard let proOwner = purchases[CosmeticOwnership.proProductID] ?? owner else {
             if wasProAwaitingApproval {
-                return "Stag Pro is awaiting approval and includes a free hat, so you weren't charged. If it was declined, tap Restore Purchases."
+                return "Stag Pro is awaiting approval and includes a beetle, so you weren't charged. If it was declined, tap Restore Purchases."
             }
             if hasUnverifiedPro {
-                return "The App Store hasn't verified your Stag Pro, which includes a free hat, so you weren't charged. Try Restore Purchases."
+                return "The App Store hasn't verified your Stag Pro, which includes a beetle, so you weren't charged. Try Restore Purchases."
             }
             return nil
         }
         do {
             guard let choice = try await store.fetch(originalID: proOwner) else {
-                return "Your Stag Pro includes a free hat. Claim it before buying another."
+                return "Your Stag Pro includes a beetle. Choose it before buying another."
             }
-            return choice == hat ? "You already own the \(hat.name)." : nil
+            return choice == beetle ? "You already own \(beetle.name)." : nil
         } catch {
-            return "Your included hat couldn't be checked in iCloud, so you weren't charged. Check your connection and try again."
+            return "Your included beetle couldn't be checked in iCloud, so you weren't charged. Check your connection and try again."
         }
     }
 
@@ -325,21 +325,21 @@ final class PurchaseManager: ObservableObject {
 
     /// A server-confirmed choice is shown at launch only for the same Pro purchase and
     /// iCloud identity token. It never opens a claim: claiming needs a fresh fetch.
-    private func cachedChoice(for originalID: UInt64) -> Accessory? {
+    private func cachedChoice(for originalID: UInt64) -> Beetle? {
         guard let identity = Self.identity,
               let saved = UserDefaults.standard.dictionary(forKey: Self.giftKey),
               saved["owner"] as? String == String(originalID),
               saved["identity"] as? Data == identity else { return nil }
-        return (saved["accessory"] as? String).flatMap(Accessory.init)
+        return (saved["beetle"] as? String).flatMap(Beetle.init)
     }
 
-    private func remember(_ choice: Accessory?, for originalID: UInt64) {
+    private func remember(_ choice: Beetle?, for originalID: UInt64) {
         guard let choice, let identity = Self.identity else {
             UserDefaults.standard.removeObject(forKey: Self.giftKey)
             return
         }
         UserDefaults.standard.set(
-            ["owner": String(originalID), "accessory": choice.rawValue, "identity": identity],
+            ["owner": String(originalID), "beetle": choice.rawValue, "identity": identity],
             forKey: Self.giftKey
         )
     }
@@ -355,8 +355,8 @@ final class PurchaseManager: ObservableObject {
         ownership = CosmeticOwnership(verifiedIDs: verifiedIDs, claimed: state.choice, revokedIDs: revokedIDs)
     }
 
-    func claim(_ accessory: Accessory) async {
-        guard !busy, gift == .available, let owner, !ownership.owns(accessory) else { return }
+    func claim(_ beetle: Beetle) async {
+        guard !busy, gift == .available, let owner, let productID = beetle.productID, !ownership.owns(beetle) else { return }
         let account = accountRevision
         setGift(.claiming)
         message = nil
@@ -364,7 +364,7 @@ final class PurchaseManager: ObservableObject {
         // previous Pro purchase, whose one-time gift must not be spent.
         let current = await readEntitlements().purchases
         guard self.owner == owner, account == accountRevision, gift == .claiming else { return }
-        guard current[CosmeticOwnership.proProductID] == owner, current[accessory.productID] == nil else {
+        guard current[CosmeticOwnership.proProductID] == owner, current[productID] == nil else {
             if current[CosmeticOwnership.proProductID] == nil {
                 message = "The App Store hasn't confirmed your Stag Pro yet. Try again in a moment."
             }
@@ -373,16 +373,20 @@ final class PurchaseManager: ObservableObject {
             return
         }
         do {
-            let winner = try await store.claim(accessory, originalID: owner)
+            let winner = try await store.claim(beetle, originalID: owner)
             guard self.owner == owner, account == accountRevision, gift == .claiming else { return }
             remember(winner, for: owner)
             setGift(gift.confirming(winner))
-            message = "Your included accessory is \(winner.name)."
+            message = "Your included beetle is \(winner.name)."
         } catch {
             guard self.owner == owner, account == accountRevision, gift == .claiming else { return }
             setGift(.unavailable)
         }
     }
+}
+
+extension Beetle {
+    var name: String { rawValue.capitalized }
 }
 
 extension Accessory {

@@ -17,7 +17,7 @@ struct CollectionView: View {
     @State private var category = Category.beetles
     @State private var centered: Item?
     @State private var tuned = false
-    @State private var confirmation: Accessory?
+    @State private var confirmation: Beetle?
     @State private var initialized = false
     @State private var equips = 0
 
@@ -49,7 +49,7 @@ struct CollectionView: View {
 
         var name: String {
             switch self {
-            case .beetle(let value): value.rawValue.capitalized
+            case .beetle(let value): value.name
             case .accessory(_, let value): value?.name ?? "None"
             }
         }
@@ -128,9 +128,6 @@ struct CollectionView: View {
             initialized = true
             beetle = equipped.beetle
             accessory = equipped.accessory
-            if purchases.gift == .available, let first = CosmeticSlot.allCases.first {
-                category = .slot(first)
-            }
             centered = current(in: category)
         }
         .onChange(of: category) { _, newCategory in
@@ -148,11 +145,11 @@ struct CollectionView: View {
         .task { await purchases.refreshStoreState() }
         .alert("Claim \(confirmation?.name ?? "")?", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
-        ), presenting: confirmation) { hat in
-            Button("Claim free") { Task { await purchases.claim(hat) } }
+        ), presenting: confirmation) { beetle in
+            Button("Claim free") { Task { await purchases.claim(beetle) } }
             Button("Cancel", role: .cancel) {}
-        } message: { hat in
-            Text("\(hat.name) will be your one included accessory for this iCloud account. This choice cannot be changed.")
+        } message: { beetle in
+            Text("\(beetle.name) will be the one beetle included with your Stag Pro on this iCloud account. This choice cannot be changed.")
         }
     }
 
@@ -178,7 +175,7 @@ struct CollectionView: View {
         }
         .buttonStyle(OpaqueButtonStyle())
         .environment(\.stagAppearance, preview)
-        .accessibilityLabel("\(preview.beetle.rawValue.capitalized) beetle\(preview.accessory.map { " with \($0.name)" } ?? "")")
+        .accessibilityLabel("\(preview.beetle.name) beetle\(preview.accessory.map { " with \($0.name)" } ?? "")")
         .accessibilityValue(tuned ? "Showing tuned" : "Showing untuned")
         .accessibilityHint("Toggles the tuned preview")
         .sensoryFeedback(.impact(weight: .medium), trigger: tuned)
@@ -371,7 +368,7 @@ struct CollectionView: View {
         guard item.hasArt else { return "Unavailable" }
         if isEquipped(item) { return "Equipped" }
         if owned(item) { return "Owned" }
-        if case .accessory = item, !purchases.gift.permitsPayment {
+        if case .beetle = item, !purchases.gift.permitsBeetlePayment {
             switch purchases.gift {
             case .available: return "Included with your Stag Pro"
             case .unavailable, .signedOut: return "Check iCloud"
@@ -400,20 +397,26 @@ struct CollectionView: View {
                     equips += 1
                 }
             }
-        } else if case .accessory(_, let hat?) = item, !purchases.gift.permitsPayment {
+        } else if case .beetle(let beetle) = item, !purchases.gift.permitsBeetlePayment {
             switch purchases.gift {
-            case .available: primary("Claim free") { confirmation = hat }
+            case .available: primary("Claim free") { confirmation = beetle }
             case .unavailable, .signedOut:
                 VStack(spacing: 4) {
-                    Text("Sign in to iCloud or retry to check your included accessory")
+                    Text("Sign in to iCloud or retry to check your included beetle")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                     TextButton("Retry") { Task { await purchases.refreshEntitlements() } }
                 }
-            default: ProgressView("Checking included accessory…").frame(minHeight: 50)
+            default: ProgressView("Checking included beetle…").frame(minHeight: 50)
             }
         } else if let id = item.productID, let product = purchases.products[id] {
-            primary("Buy — \(product.displayPrice) · Includes Stag Pro") { Task { await purchases.purchase(id) } }
+            let unlocksPro = purchases.ownership.unlocksPro(buying: id)
+            primary("Buy — \(product.displayPrice)\(unlocksPro ? " · Includes Stag Pro" : "")") { Task { await purchases.purchase(id) } }
+            if case .accessory = item, !purchases.isPro, !unlocksPro {
+                Text("Any two hats unlock Stag Pro")
+                    .font(.footnote)
+                    .foregroundStyle(preview.text.opacity(0.75))
+            }
         } else if purchases.isLoadingProducts {
             ProgressView().frame(minHeight: 50)
         } else {

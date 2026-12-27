@@ -22,15 +22,14 @@ struct TunerView: View {
     private var appearance: StagAppearance {
         // Items can only be equipped once owned, so they are the best guess
         // until a verified appearance has been recorded.
-        let last = (beetle: Beetle(rawValue: displayedBeetle ?? equippedBeetle) ?? .classic,
-                    accessory: Accessory(rawValue: displayedAccessory ?? equippedAccessory))
+        let lastBeetle = Beetle(rawValue: displayedBeetle ?? equippedBeetle) ?? .classic
         guard purchases.entitlementCheckComplete else {
-            return StagAppearance(beetle: last.beetle, accessory: last.accessory)
+            return StagAppearance(beetle: lastBeetle, accessory: Accessory(rawValue: displayedAccessory ?? equippedAccessory))
         }
         let (beetle, accessory) = purchases.ownership.shown(
             beetle: Beetle(rawValue: equippedBeetle) ?? .classic,
             accessory: Accessory(rawValue: equippedAccessory),
-            last: last, gift: purchases.gift
+            lastBeetle: lastBeetle, gift: purchases.gift
         )
         return StagAppearance(beetle: beetle, accessory: accessory)
     }

@@ -34,10 +34,10 @@ struct SettingsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Label("Collection", systemImage: "square.grid.2x2")
-                            Text("\(appearance.beetle.rawValue.capitalized) · \(appearance.accessory?.name ?? "No hat")")
+                            Text("\(appearance.beetle.name) · \(appearance.accessory?.name ?? "No hat")")
                                 .font(.subheadline).foregroundStyle(.secondary)
-                            if purchases.gift == .available && !Accessory.allCases.allSatisfy(purchases.ownership.owns) {
-                                Text("Choose your free accessory").foregroundStyle(appearance.accentText)
+                            if purchases.gift == .available && !Beetle.allCases.allSatisfy(purchases.ownership.owns) {
+                                Text("Choose your included beetle").foregroundStyle(appearance.accentText)
                             }
                         }
                     }
@@ -170,7 +170,7 @@ struct SettingsView: View {
                 }
                 .foregroundStyle(appearance.accentText)
             } footer: {
-                Text("Every paid beetle or hat also unlocks Stag Pro tuning controls.")
+                Text("Any paid beetle or any two hats also unlock Stag Pro tuning controls.")
             }
         }
     }
@@ -223,8 +223,8 @@ private struct PrivacyPolicyView: View {
                 )
 
                 privacySection(
-                    "Included accessory",
-                    "To synchronize your choice, Stag Tune saves the original Pro purchase ID and chosen hat in your private iCloud database. The choice stays with that iCloud account while its data is retained."
+                    "Included beetle",
+                    "To synchronize your choice, Stag Tune saves the original Pro purchase ID and chosen beetle in your private iCloud database. The choice stays with that iCloud account while its data is retained."
                 )
 
                 Link(destination: onlinePolicyURL) {
@@ -318,7 +318,7 @@ struct StagProView: View {
                         benefit("Custom concert pitch")
                         benefit("Display direction and notation controls")
                         if !purchases.isPro {
-                            benefit("Includes one accessory of your choice. iCloud required to claim.")
+                            benefit("Includes one beetle of your choice. iCloud required to claim.")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -80,7 +80,7 @@
       "internalID" : "STAGACCESSORY01",
       "localizations" : [
         {
-          "description" : "Silk top hat for every beetle. Includes Stag Pro.",
+          "description" : "Silk top hat. Any two hats unlock Stag Pro.",
           "displayName" : "Top Hat",
           "locale" : "en_US"
         }
@@ -95,7 +95,7 @@
       "internalID" : "STAGACCESSORY02",
       "localizations" : [
         {
-          "description" : "Cowboy hat for every beetle. Includes Stag Pro.",
+          "description" : "Cowboy hat. Any two hats unlock Stag Pro.",
           "displayName" : "Cowboy Hat",
           "locale" : "en_US"
         }
@@ -110,7 +110,7 @@
       "internalID" : "STAGACCESSORY03",
       "localizations" : [
         {
-          "description" : "Red knit beanie for every beetle. Includes Stag Pro.",
+          "description" : "Red knit beanie. Any two hats unlock Stag Pro.",
           "displayName" : "Red Beanie",
           "locale" : "en_US"
         }

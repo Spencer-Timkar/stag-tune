@@ -2,56 +2,74 @@ import XCTest
 @testable import TunerCore
 
 final class CosmeticOwnershipTests: XCTestCase {
+    private let paidBeetles: [Beetle] = [.jade, .ember, .glacier]
+
+    private func beetles(_ ownership: CosmeticOwnership) -> [Beetle] { Beetle.allCases.filter { ownership.owns($0) } }
+    private func hats(_ ownership: CosmeticOwnership) -> [Accessory] { Accessory.allCases.filter { ownership.owns($0) } }
+
     func testFreeAndUnknownPurchasesOnlyAllowClassic() {
         let unknown: Set<String> = ["beetle.classic", "beetle.unknown", "accessory.unknown", "stagpro.expired"]
         for ids in [Set<String>(), unknown] {
-            let ownership = CosmeticOwnership(verifiedIDs: ids, claimed: .cowboy)
+            let ownership = CosmeticOwnership(verifiedIDs: ids, claimed: .jade)
             XCTAssertFalse(ownership.isPro)
             XCTAssertFalse(ownership.hasDirectPro)
-            XCTAssertEqual(Beetle.allCases.filter { ownership.owns($0) }, [.classic])
-            XCTAssertTrue(Accessory.allCases.allSatisfy { !ownership.owns($0) })
-            let selection = ownership.shown(beetle: .jade, accessory: .cowboy, last: (.classic, nil), gift: .ineligible)
-            XCTAssertEqual(selection.0, .classic)
-            XCTAssertNil(selection.1)
+            XCTAssertEqual(beetles(ownership), [.classic])
+            XCTAssertEqual(hats(ownership), [])
+            let look = ownership.shown(beetle: .jade, accessory: .cowboy, lastBeetle: .jade, gift: .ineligible)
+            XCTAssertEqual(look.0, .classic)
+            XCTAssertNil(look.1)
         }
     }
 
-    func testEachCosmeticUnlocksProAndOnlyThatItemWithoutAGift() {
-        let products: [(String, Beetle?, Accessory?)] = [
-            ("beetle.jade", .jade, nil),
-            ("beetle.ember", .ember, nil),
-            ("beetle.glacier", .glacier, nil),
-            ("accessory.topHat", nil, .topHat),
-            ("accessory.cowboy", nil, .cowboy),
-            ("accessory.beanie", nil, .beanie)
-        ]
-        for (id, beetle, accessory) in products {
-            let staleChoice: Accessory = accessory == .beanie ? .cowboy : .beanie
-            let ownership = CosmeticOwnership(verifiedIDs: [id], claimed: staleChoice)
-            XCTAssertTrue(ownership.isPro, id)
-            XCTAssertFalse(ownership.hasDirectPro, id)
-            for item in Beetle.allCases {
-                XCTAssertEqual(ownership.owns(item), item == .classic || item == beetle, id)
-            }
-            for item in Accessory.allCases {
-                XCTAssertEqual(ownership.owns(item), item == accessory, id)
-            }
+    func testEachBeetleUnlocksProAndOnlyItselfWithoutAnIncludedBeetle() {
+        for beetle in paidBeetles {
+            let other = paidBeetles.first { $0 != beetle }
+            let ownership = CosmeticOwnership(verifiedIDs: [beetle.productID!], claimed: other)
+            XCTAssertTrue(ownership.isPro)
+            XCTAssertFalse(ownership.hasDirectPro)
+            XCTAssertEqual(beetles(ownership), [.classic, beetle])
+            XCTAssertEqual(hats(ownership), [])
         }
     }
 
-    func testDirectProUnlocksNoCosmeticsUntilAChoiceIsConfirmed() {
+    func testOneHatIsOnlyAHatAndAnyTwoUnlockPro() {
+        for hat in Accessory.allCases {
+            let one = CosmeticOwnership(verifiedIDs: [hat.productID], claimed: .jade)
+            XCTAssertFalse(one.isPro)
+            XCTAssertEqual(hats(one), [hat])
+            XCTAssertEqual(beetles(one), [.classic])
+            for second in Accessory.allCases where second != hat {
+                let two = CosmeticOwnership(verifiedIDs: [hat.productID, second.productID], claimed: .jade)
+                XCTAssertTrue(two.isPro)
+                XCTAssertFalse(two.hasDirectPro)
+                XCTAssertEqual(beetles(two), [.classic])
+            }
+        }
+        XCTAssertTrue(CosmeticOwnership(verifiedIDs: Set(Accessory.allCases.map(\.productID)), claimed: nil).isPro)
+    }
+
+    func testBuyButtonPromisesProOnlyWhenThatPurchaseUnlocksIt() {
+        let none = CosmeticOwnership(verifiedIDs: [], claimed: nil)
+        XCTAssertTrue(none.unlocksPro(buying: "beetle.jade"))
+        XCTAssertTrue(none.unlocksPro(buying: "stagpro"))
+        XCTAssertFalse(none.unlocksPro(buying: "accessory.topHat"))
+        let oneHat = CosmeticOwnership(verifiedIDs: ["accessory.topHat"], claimed: nil)
+        XCTAssertTrue(oneHat.unlocksPro(buying: "accessory.cowboy"))
+        XCTAssertFalse(oneHat.unlocksPro(buying: "accessory.topHat"))
+        XCTAssertFalse(CosmeticOwnership(verifiedIDs: ["beetle.ember"], claimed: nil).unlocksPro(buying: "beetle.jade"))
+    }
+
+    func testDirectProIncludesOneChosenBeetleAndNoHats() {
         let before = CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: nil)
         XCTAssertTrue(before.isPro)
         XCTAssertTrue(before.hasDirectPro)
-        XCTAssertEqual(Beetle.allCases.filter { before.owns($0) }, [.classic])
-        XCTAssertTrue(Accessory.allCases.allSatisfy { !before.owns($0) })
-
-        for choice in Accessory.allCases {
+        XCTAssertEqual(beetles(before), [.classic])
+        XCTAssertEqual(hats(before), [])
+        for choice in paidBeetles {
             let after = CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: choice)
             XCTAssertTrue(after.isPro)
-            XCTAssertTrue(after.hasDirectPro)
-            XCTAssertEqual(Accessory.allCases.filter { after.owns($0) }, [choice])
-            XCTAssertEqual(Beetle.allCases.filter { after.owns($0) }, [.classic])
+            XCTAssertEqual(beetles(after), [.classic, choice])
+            XCTAssertEqual(hats(after), [])
         }
     }
 
@@ -61,44 +79,29 @@ final class CosmeticOwnershipTests: XCTestCase {
                 var ids: Set<String> = [hat.productID]
                 if let id = beetle.productID { ids.insert(id) }
                 let ownership = CosmeticOwnership(verifiedIDs: ids, claimed: nil)
-                let equipped = ownership.shown(beetle: beetle, accessory: hat, last: (.classic, nil), gift: .ineligible)
+                let equipped = ownership.shown(beetle: beetle, accessory: hat, lastBeetle: .classic, gift: .ineligible)
                 XCTAssertEqual(equipped.0, beetle)
                 XCTAssertEqual(equipped.1, hat)
-                let removed = ownership.shown(beetle: beetle, accessory: nil, last: (.classic, nil), gift: .ineligible)
+                let removed = ownership.shown(beetle: beetle, accessory: nil, lastBeetle: .classic, gift: .ineligible)
                 XCTAssertEqual(removed.0, beetle)
                 XCTAssertNil(removed.1)
             }
         }
     }
 
-    func testRevokingDirectProRemovesOnlyTheGift() {
-        let both = CosmeticOwnership(verifiedIDs: ["stagpro", "accessory.topHat"], claimed: .beanie)
-        XCTAssertTrue(both.owns(.topHat))
-        XCTAssertTrue(both.owns(.beanie))
-
-        let paidOnly = CosmeticOwnership(verifiedIDs: ["accessory.topHat"], claimed: .beanie)
-        XCTAssertTrue(paidOnly.isPro)
-        XCTAssertFalse(paidOnly.hasDirectPro)
-        XCTAssertTrue(paidOnly.owns(.topHat))
-        XCTAssertFalse(paidOnly.owns(.beanie))
-
-        let refunded = CosmeticOwnership(verifiedIDs: [], claimed: .beanie)
-        XCTAssertFalse(refunded.isPro)
-        XCTAssertFalse(refunded.owns(.topHat))
-        XCTAssertFalse(refunded.owns(.beanie))
-    }
-
-    func testRevokingEitherSourceOfTheSameHatPreservesTheOther() {
-        for id in ["stagpro", "accessory.cowboy"] {
-            let remaining = CosmeticOwnership(verifiedIDs: [id], claimed: .cowboy)
-            XCTAssertTrue(remaining.isPro)
-            XCTAssertTrue(remaining.owns(.cowboy))
-        }
+    func testRefundsRemoveOnlyWhatTheyPaidFor() {
+        let both = CosmeticOwnership(verifiedIDs: ["stagpro", "beetle.jade"], claimed: .ember)
+        XCTAssertEqual(beetles(both), [.classic, .jade, .ember])
+        let withoutPro = CosmeticOwnership(verifiedIDs: ["beetle.jade"], claimed: .ember)
+        XCTAssertTrue(withoutPro.isPro)
+        XCTAssertEqual(beetles(withoutPro), [.classic, .jade])
+        // Refunding one of two hats takes Pro with it and keeps the other hat.
+        let oneHatLeft = CosmeticOwnership(verifiedIDs: ["accessory.topHat"], claimed: nil, revokedIDs: ["accessory.cowboy"])
+        XCTAssertFalse(oneHatLeft.isPro)
+        XCTAssertEqual(hats(oneHatLeft), [.topHat])
     }
 
     func testSavedSelectionsFallBackIndependentlyAndReturnAfterRestore() {
-        let savedBeetle = Beetle.glacier
-        let savedHat = Accessory.topHat
         let snapshots: [(Set<String>, Beetle, Accessory?)] = [
             (["beetle.glacier", "accessory.topHat"], .glacier, .topHat),
             (["accessory.topHat"], .classic, .topHat),
@@ -108,54 +111,33 @@ final class CosmeticOwnershipTests: XCTestCase {
         ]
         for (ids, expectedBeetle, expectedHat) in snapshots {
             let ownership = CosmeticOwnership(verifiedIDs: ids, claimed: nil)
-            let selection = ownership.shown(beetle: savedBeetle, accessory: savedHat, last: (.classic, nil), gift: .ineligible)
-            XCTAssertEqual(selection.0, expectedBeetle)
-            XCTAssertEqual(selection.1, expectedHat)
+            let look = ownership.shown(beetle: .glacier, accessory: .topHat, lastBeetle: .glacier, gift: .ineligible)
+            XCTAssertEqual(look.0, expectedBeetle)
+            XCTAssertEqual(look.1, expectedHat)
         }
     }
 
-    func testCompetingClaimCannotReplaceConfirmedWinnerOrUnlockAnotherHat() {
-        let confirmed = GiftState.claiming.confirming(.cowboy)
-        XCTAssertEqual(confirmed, .claimed(.cowboy))
-        let afterCollision = confirmed.confirming(.topHat)
-        XCTAssertEqual(afterCollision, .claimed(.cowboy))
+    func testCompetingClaimCannotReplaceConfirmedWinnerOrUnlockAnotherBeetle() {
+        let confirmed = GiftState.claiming.confirming(.ember)
+        XCTAssertEqual(confirmed, .claimed(.ember))
+        let afterCollision = confirmed.confirming(.jade)
+        XCTAssertEqual(afterCollision, .claimed(.ember))
         let ownership = CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: afterCollision.choice)
-        XCTAssertEqual(Accessory.allCases.filter { ownership.owns($0) }, [.cowboy])
-        XCTAssertTrue(afterCollision.permitsPayment)
+        XCTAssertEqual(beetles(ownership), [.classic, .ember])
+        XCTAssertTrue(afterCollision.permitsBeetlePayment)
     }
 
-    func testUnresolvedOrUnspentGiftBlocksPaymentWithoutBlockingProOrPaidItems() {
+    func testUnresolvedOrUnspentGiftBlocksBeetlePaymentWithoutBlockingProOrPaidItems() {
         for state in [GiftState.checking, .unavailable, .signedOut, .available, .claiming] {
-            XCTAssertFalse(state.permitsPayment, "\(state)")
+            XCTAssertFalse(state.permitsBeetlePayment, "\(state)")
             XCTAssertNil(state.choice, "\(state)")
-            let ownership = CosmeticOwnership(verifiedIDs: ["stagpro", "accessory.beanie"], claimed: state.choice)
-            XCTAssertTrue(ownership.hasDirectPro)
+            let ownership = CosmeticOwnership(verifiedIDs: ["stagpro", "beetle.jade", "accessory.beanie"], claimed: state.choice)
             XCTAssertTrue(ownership.isPro)
-            XCTAssertEqual(Accessory.allCases.filter { ownership.owns($0) }, [.beanie])
+            XCTAssertEqual(beetles(ownership), [.classic, .jade])
+            XCTAssertEqual(hats(ownership), [.beanie])
         }
-        XCTAssertTrue(GiftState.ineligible.permitsPayment)
-        let recovered = GiftState.checking.confirming(.beanie)
-        XCTAssertEqual(recovered.choice, .beanie)
-        XCTAssertTrue(recovered.permitsPayment)
-    }
-
-    func testUnexplainedMissingPurchasesKeepTheLastVerifiedLookWithoutGrantingAnything() {
-        let empty = CosmeticOwnership(verifiedIDs: [], claimed: nil)
-        let look = empty.shown(beetle: .ember, accessory: .topHat, last: (.ember, .topHat), gift: .ineligible)
-        XCTAssertEqual(look.0, .ember)
-        XCTAssertEqual(look.1, .topHat)
-        XCTAssertFalse(empty.owns(.ember))
-        XCTAssertFalse(empty.isPro)
-    }
-
-    func testConfirmedRefundRemovesOnlyTheRefundedItem() {
-        let refunded = CosmeticOwnership(verifiedIDs: ["accessory.topHat"], claimed: nil, revokedIDs: ["beetle.ember"])
-        let look = refunded.shown(beetle: .ember, accessory: .topHat, last: (.ember, .topHat), gift: .ineligible)
-        XCTAssertEqual(look.0, .classic)
-        XCTAssertEqual(look.1, .topHat)
-        // A later empty answer must not bring the refunded beetle back.
-        let empty = CosmeticOwnership(verifiedIDs: [], claimed: nil)
-        XCTAssertEqual(empty.shown(beetle: .ember, accessory: .topHat, last: (.classic, .topHat), gift: .ineligible).0, .classic)
+        XCTAssertTrue(GiftState.ineligible.permitsBeetlePayment)
+        XCTAssertTrue(GiftState.checking.confirming(.jade).permitsBeetlePayment)
     }
 
     func testRefundIsJudgedByPurchaseSoARepurchaseSurvives() {
@@ -172,18 +154,16 @@ final class CosmeticOwnershipTests: XCTestCase {
         XCTAssertFalse(history.confirmsLoss(of: "beetle.ember", lastVerified: 3))
     }
 
-    func testRefundedHatIsRemovedWhileICloudIsUnreachable() {
-        let pro = CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: nil, revokedIDs: ["accessory.cowboy"])
-        XCTAssertNil(pro.shown(beetle: .classic, accessory: .cowboy, last: (.classic, .cowboy), gift: .unavailable).1)
-    }
-
-    func testIncludedHatStaysUntilICloudOrTheAppStoreConfirmsItIsGone() {
+    func testIncludedBeetleStaysDrawnUntilICloudOrTheAppStoreConfirmsItIsGone() {
         let pro = CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: nil)
-        func hat(_ ownership: CosmeticOwnership, _ gift: GiftState) -> Accessory? {
-            ownership.shown(beetle: .classic, accessory: .cowboy, last: (.classic, .cowboy), gift: gift).1
+        func drawn(_ ownership: CosmeticOwnership, _ gift: GiftState) -> Beetle {
+            ownership.shown(beetle: .ember, accessory: nil, lastBeetle: .ember, gift: gift).0
         }
-        for gift in [GiftState.checking, .unavailable] { XCTAssertEqual(hat(pro, gift), .cowboy, "\(gift)") }
-        for gift in [GiftState.available, .signedOut, .claimed(.beanie)] { XCTAssertNil(hat(pro, gift), "\(gift)") }
-        XCTAssertNil(hat(CosmeticOwnership(verifiedIDs: [], claimed: nil, revokedIDs: ["stagpro"]), .ineligible))
+        for gift in [GiftState.checking, .claiming, .unavailable] { XCTAssertEqual(drawn(pro, gift), .ember, "\(gift)") }
+        for gift in [GiftState.available, .signedOut, .claimed(.jade)] { XCTAssertEqual(drawn(pro, gift), .classic, "\(gift)") }
+        XCTAssertFalse(pro.owns(.ember))
+        // A refunded purchase was never the included beetle, and Pro's refund ends the inclusion.
+        XCTAssertEqual(drawn(CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: nil, revokedIDs: ["beetle.ember"]), .unavailable), .classic)
+        XCTAssertEqual(drawn(CosmeticOwnership(verifiedIDs: [], claimed: nil, revokedIDs: ["stagpro"]), .ineligible), .classic)
     }
 }

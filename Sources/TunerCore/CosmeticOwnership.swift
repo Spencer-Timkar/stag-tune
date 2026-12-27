@@ -24,17 +24,19 @@ public enum Accessory: String, CaseIterable, Sendable {
     }
 }
 
+/// The one beetle included with a direct Stag Pro purchase.
 public enum GiftState: Equatable, Sendable {
-    case ineligible, checking, available, claiming, claimed(Accessory), unavailable, signedOut
+    case ineligible, checking, available, claiming, claimed(Beetle), unavailable, signedOut
 
-    public var choice: Accessory? {
+    public var choice: Beetle? {
         if case .claimed(let item) = self { return item }
         return nil
     }
 
-    public var permitsPayment: Bool { self == .ineligible || choice != nil }
+    /// Whether a beetle may be sold. Hats are never included, so they are always for sale.
+    public var permitsBeetlePayment: Bool { self == .ineligible || choice != nil }
 
-    public func confirming(_ winner: Accessory) -> Self {
+    public func confirming(_ winner: Beetle) -> Self {
         choice == nil ? .claimed(winner) : self
     }
 }
@@ -64,52 +66,57 @@ public struct CosmeticOwnership: Equatable, Sendable {
     public static let productIDs = Set(Beetle.allCases.compactMap(\.productID) + Accessory.allCases.map(\.productID) + [proProductID])
     private let purchases: Set<String>
     private let revoked: Set<String>
-    private let gift: Accessory?
+    private let gift: Beetle?
     public let hasDirectPro: Bool
+    /// Stag Pro's tuning controls: bought directly, with any beetle, or with any two hats.
     public let isPro: Bool
 
     /// `verifiedIDs` are purchases verified now, or verified before and not known to be lost.
     /// `revokedIDs` are purchases the App Store confirmed are gone.
-    public init(verifiedIDs: Set<String>, claimed: Accessory?, revokedIDs: Set<String> = []) {
+    public init(verifiedIDs: Set<String>, claimed: Beetle?, revokedIDs: Set<String> = []) {
         purchases = verifiedIDs.intersection(Self.productIDs)
         revoked = revokedIDs.subtracting(purchases)
         hasDirectPro = purchases.contains(Self.proProductID)
-        isPro = !purchases.isEmpty
+        isPro = Self.grantsPro(purchases)
         gift = hasDirectPro ? claimed : nil
     }
 
+    private static func grantsPro(_ purchases: Set<String>) -> Bool {
+        purchases.contains(proProductID)
+            || Beetle.allCases.contains { $0.productID.map(purchases.contains) ?? false }
+            || Accessory.allCases.filter { purchases.contains($0.productID) }.count >= 2
+    }
+
+    /// Whether buying this product would be what unlocks Stag Pro.
+    public func unlocksPro(buying productID: String) -> Bool {
+        !isPro && Self.grantsPro(purchases.union([productID]))
+    }
+
     public func owns(_ beetle: Beetle) -> Bool {
-        beetle.productID.map(purchases.contains) ?? true
+        guard let id = beetle.productID else { return true }
+        return gift == beetle || purchases.contains(id)
     }
 
     public func owns(_ accessory: Accessory) -> Bool {
-        gift == accessory || purchases.contains(accessory.productID)
+        purchases.contains(accessory.productID)
     }
 
-    /// What to draw: equipped items that are owned, otherwise the last verified look
-    /// until its loss is confirmed. This only affects drawing and never grants an item.
+    /// What to draw: equipped items that are owned. While iCloud can't yet say which beetle
+    /// came with Stag Pro, the last beetle shown stays. This never grants an item.
     public func shown(
-        beetle: Beetle, accessory: Accessory?,
-        last: (beetle: Beetle, accessory: Accessory?), gift: GiftState
+        beetle: Beetle, accessory: Accessory?, lastBeetle: Beetle, gift: GiftState
     ) -> (Beetle, Accessory?) {
-        let shownBeetle = owns(beetle) ? beetle : isLost(last.beetle) ? .classic : last.beetle
-        guard let accessory else { return (shownBeetle, nil) }
-        if owns(accessory) { return (shownBeetle, accessory) }
-        return (shownBeetle, last.accessory.flatMap { isLost($0, gift: gift) ? nil : $0 })
+        let hat = accessory.flatMap { owns($0) ? $0 : nil }
+        if owns(beetle) { return (beetle, hat) }
+        return (mayBeIncluded(lastBeetle, gift: gift) ? lastBeetle : .classic, hat)
     }
 
-    private func isLost(_ beetle: Beetle) -> Bool {
-        beetle.productID.map(revoked.contains) ?? false
-    }
-
-    private func isLost(_ accessory: Accessory, gift: GiftState) -> Bool {
-        if owns(accessory) { return false }
-        // An owned hat can't be claimed, so a refunded one was never the included hat.
-        if revoked.contains(accessory.productID) { return true }
-        guard hasDirectPro else { return revoked.contains(Self.proProductID) }
+    private func mayBeIncluded(_ beetle: Beetle, gift: GiftState) -> Bool {
+        // An owned beetle can't be claimed, so a refunded one was never the included beetle.
+        guard hasDirectPro, let id = beetle.productID, !revoked.contains(id) else { return false }
         switch gift {
-        case .available, .claimed, .signedOut: return true
-        case .ineligible, .checking, .claiming, .unavailable: return false
+        case .checking, .claiming, .unavailable: return true
+        case .ineligible, .available, .claimed, .signedOut: return false
         }
     }
 }

@@ -10,11 +10,12 @@ actor ProGiftStore {
         case signedOut, accountUnavailable, invalidClaim
     }
 
+    // Names from the schema already deployed to Production; the field holds a beetle ID.
     private static let recordType = "ProAccessoryClaim"
     private static let field = "accessoryID"
     private var checkedAccount: CKRecord.ID?
 
-    func fetch(originalID: UInt64) async throws -> Accessory? {
+    func fetch(originalID: UInt64) async throws -> Beetle? {
         try await withAccount(originalID: originalID) { database, id in
             do {
                 return try Self.choice(in: await database.record(for: id))
@@ -24,11 +25,11 @@ actor ProGiftStore {
         }
     }
 
-    func claim(_ accessory: Accessory, originalID: UInt64) async throws -> Accessory {
+    func claim(_ beetle: Beetle, originalID: UInt64) async throws -> Beetle {
         try await withAccount(originalID: originalID, expectedAccount: checkedAccount) { database, id in
             // A new record has no change tag, so a competing save cannot replace the winner.
             let record = CKRecord(recordType: Self.recordType, recordID: id)
-            record[Self.field] = accessory.rawValue
+            record[Self.field] = beetle.rawValue
             do {
                 let result = try await database.modifyRecords(
                     saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: false
@@ -43,11 +44,11 @@ actor ProGiftStore {
         }
     }
 
-    private static func choice(in record: CKRecord) throws -> Accessory {
+    private static func choice(in record: CKRecord) throws -> Beetle {
         guard record.recordType == recordType,
               let value = record[field] as? String,
-              let accessory = Accessory(rawValue: value) else { throw StoreError.invalidClaim }
-        return accessory
+              let beetle = Beetle(rawValue: value), beetle != .classic else { throw StoreError.invalidClaim }
+        return beetle
     }
 
     private func withAccount<Value>(
@@ -64,7 +65,8 @@ actor ProGiftStore {
         let account = try await container.userRecordID()
         if let expectedAccount, account != expectedAccount { throw StoreError.accountUnavailable }
         try Task.checkCancellation()
-        let id = CKRecord.ID(recordName: "pro-\(originalID)")
+        // Early 1.1 TestFlight builds stored an included hat under "pro-<id>".
+        let id = CKRecord.ID(recordName: "pro-beetle-\(originalID)")
         let value = try await operation(container.privateCloudDatabase, id)
         guard try await container.userRecordID() == account else { throw StoreError.accountUnavailable }
         try Task.checkCancellation()
