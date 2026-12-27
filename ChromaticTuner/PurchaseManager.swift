@@ -39,7 +39,6 @@ final class PurchaseManager: ObservableObject {
     private var recheckFinished = false
     private static let giftKey = "confirmedProBeetle"
     private static let knownKey = "verifiedPurchases"
-    private static let proRequestKey = "proApprovalRequest"
 
     init() {
         transactionListener = Task { [weak self] in
@@ -47,7 +46,6 @@ final class PurchaseManager: ObservableObject {
                 if case .verified(let transaction) = result, let self {
                     // An update ends the wait for approval, even while a retry of the same product is open.
                     if pendingIDs.remove(transaction.productID) != nil { message = nil }
-                    if transaction.productID == CosmeticOwnership.proProductID { setProAwaitingApproval(false) }
                     if transaction.productID == checkoutID {
                         checkoutUpdated = true
                         continue
@@ -76,7 +74,6 @@ final class PurchaseManager: ObservableObject {
 
     func purchase(_ productID: String) async {
         guard !busy, let product = products[productID], !verifiedIDs.contains(productID) else { return }
-        if productID == CosmeticOwnership.proProductID && isPro { return }
         let beetle = Beetle.allCases.first { $0.productID == productID }
         if let beetle {
             guard gift.permitsBeetlePayment, !ownership.owns(beetle) else { return }
@@ -103,7 +100,6 @@ final class PurchaseManager: ObservableObject {
                 // An approval delivered during this checkout has already settled the product.
                 if !checkoutUpdated {
                     pendingIDs.insert(productID)
-                    if productID == CosmeticOwnership.proProductID { setProAwaitingApproval(true) }
                     message = "Your purchase is awaiting approval."
                 }
             case .userCancelled: break
@@ -140,7 +136,7 @@ final class PurchaseManager: ObservableObject {
         }
         isLoadingProducts = true
         productLoadComplete = false
-        let task = Task { try await Product.products(for: CosmeticOwnership.productIDs) }
+        let task = Task { try await Product.products(for: CosmeticOwnership.forSaleIDs) }
         productLoadTask = task
         defer {
             productLoadTask = nil
@@ -164,7 +160,6 @@ final class PurchaseManager: ObservableObject {
             try await AppStore.sync()
             // Restore is the user's request to trust the App Store's entitlements as they are now.
             pendingIDs.removeAll()
-            setProAwaitingApproval(false)
             synced = true
             let restored = await refreshEntitlements()
             message = restored.isEmpty ? "No purchases were found." : "Purchases restored."
@@ -284,19 +279,13 @@ final class PurchaseManager: ObservableObject {
     /// superseded state can never sell a beetle the user may still claim for free.
     /// Returns what to tell the user, or nil when the beetle may be sold.
     private func reasonNotToSell(_ beetle: Beetle) async -> String? {
-        // An approval that arrives during the read clears this, but the read may predate it.
-        let wasProAwaitingApproval = isProAwaitingApproval
         let (purchases, hasUnverifiedPro) = await readEntitlements()
         if let id = beetle.productID, purchases[id] != nil { return "You already own \(beetle.name)." }
         // `owner` still names a Pro purchase that StoreKit has left out of this answer.
         guard let proOwner = purchases[CosmeticOwnership.proProductID] ?? owner else {
-            if wasProAwaitingApproval {
-                return "Stag Pro is awaiting approval and includes a beetle, so you weren't charged. If it was declined, tap Restore Purchases."
-            }
-            if hasUnverifiedPro {
-                return "The App Store hasn't verified your Stag Pro, which includes a beetle, so you weren't charged. Try Restore Purchases."
-            }
-            return nil
+            return hasUnverifiedPro
+                ? "The App Store hasn't verified your Stag Pro, which includes a beetle, so you weren't charged. Try Restore Purchases."
+                : nil
         }
         do {
             guard let choice = try await store.fetch(originalID: proOwner) else {
@@ -305,21 +294,6 @@ final class PurchaseManager: ObservableObject {
             return choice == beetle ? "You already own \(beetle.name)." : nil
         } catch {
             return "Your included beetle couldn't be checked in iCloud, so you weren't charged. Check your connection and try again."
-        }
-    }
-
-    /// Remembered across launches because StoreKit does not list purchases awaiting approval.
-    /// Ask to Buy requests expire after 24 hours, and a declined one is never reported.
-    private var isProAwaitingApproval: Bool {
-        guard let since = UserDefaults.standard.dictionary(forKey: Self.proRequestKey)?["since"] as? Date else { return false }
-        return Date().timeIntervalSince(since) < 24 * 60 * 60
-    }
-
-    private func setProAwaitingApproval(_ waiting: Bool) {
-        if waiting {
-            UserDefaults.standard.set(["since": Date()], forKey: Self.proRequestKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: Self.proRequestKey)
         }
     }
 

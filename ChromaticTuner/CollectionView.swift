@@ -331,7 +331,7 @@ struct CollectionView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 20) {
-                if purchases.productLoadComplete && purchases.products.count < CosmeticOwnership.productIDs.count {
+                if purchases.productLoadComplete && purchases.products.count < CosmeticOwnership.forSaleIDs.count {
                     TextButton("Retry App Store") { Task { await purchases.refreshStoreState() } }
                 }
                 TextButton("Restore Purchases") { Task { await purchases.restorePurchases() } }

@@ -377,7 +377,7 @@ private struct LaunchProPrompt: View {
                         .font(.system(size: 11, weight: .bold))
                         .tracking(1.6)
                         .foregroundStyle(appearance.text)
-                    Text("Consider supporting Stag by upgrading to Stag Pro.")
+                    Text("Support Stag with a new beetle and unlock Stag Pro.")
                         .font(.footnote)
                         .foregroundStyle(appearance.text.opacity(0.65))
                         .fixedSize(horizontal: false, vertical: true)

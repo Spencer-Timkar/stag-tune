@@ -24,7 +24,7 @@ public enum Accessory: String, CaseIterable, Sendable {
     }
 }
 
-/// The one beetle included with a direct Stag Pro purchase.
+/// The one beetle included with Stag Pro when it was bought on its own.
 public enum GiftState: Equatable, Sendable {
     case ineligible, checking, available, claiming, claimed(Beetle), unavailable, signedOut
 
@@ -62,13 +62,15 @@ public struct PurchaseHistory: Sendable {
 }
 
 public struct CosmeticOwnership: Equatable, Sendable {
+    /// Stag Pro on its own, sold until version 1.1. Still honoured for everyone who bought it.
     public static let proProductID = "stagpro"
-    public static let productIDs = Set(Beetle.allCases.compactMap(\.productID) + Accessory.allCases.map(\.productID) + [proProductID])
+    public static let forSaleIDs = Set(Beetle.allCases.compactMap(\.productID) + Accessory.allCases.map(\.productID))
+    public static let productIDs = forSaleIDs.union([proProductID])
     private let purchases: Set<String>
     private let revoked: Set<String>
     private let gift: Beetle?
     public let hasDirectPro: Bool
-    /// Stag Pro's tuning controls: bought directly, with any beetle, or with any two hats.
+    /// Stag Pro's tuning controls: unlocked by any beetle, any two hats, or an earlier Stag Pro purchase.
     public let isPro: Bool
 
     /// `verifiedIDs` are purchases verified now, or verified before and not known to be lost.

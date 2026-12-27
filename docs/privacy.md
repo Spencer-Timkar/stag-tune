@@ -42,7 +42,7 @@ Your equipped beetle and hat are also stored locally. Stag Tune does not send us
 
 Apple processes purchases of Stag Pro, beetles and hats through the App Store under its own terms and privacy policy. Stag Tune uses Apple-provided product and transaction information to complete, restore and recognize purchases. The developer does not receive your payment-card information.
 
-If you buy Stag Pro directly, Stag Tune checks your private iCloud database for your included beetle. Claiming requires iCloud and saves the original Pro purchase identifier and chosen beetle there. This lets your devices restore the same choice while you use the same iCloud account and retain its data. Deleting the app does not delete the iCloud record.
+If you bought Stag Pro on its own, Stag Tune checks your private iCloud database for your included beetle. Claiming requires iCloud and saves the original Pro purchase identifier and chosen beetle there. This lets your devices restore the same choice while you use the same iCloud account and retain its data. Deleting the app does not delete the iCloud record.
 
 ## Third-party services
 

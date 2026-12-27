@@ -1,4 +1,3 @@
-import StoreKit
 import SwiftUI
 import TunerCore
 
@@ -170,7 +169,7 @@ struct SettingsView: View {
                 }
                 .foregroundStyle(appearance.accentText)
             } footer: {
-                Text("Any paid beetle or any two hats also unlock Stag Pro tuning controls.")
+                Text("Any paid beetle or any two hats unlock Stag Pro tuning controls.")
             }
         }
     }
@@ -318,61 +317,39 @@ struct StagProView: View {
                         benefit("Custom concert pitch")
                         benefit("Display direction and notation controls")
                         if !purchases.isPro {
-                            benefit("Includes one beetle of your choice. iCloud required to claim.")
+                            benefit("Comes with any beetle, or any two hats")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    TextButton("Browse Collection") { showingCollection = true }
-                        .foregroundStyle(appearance.accentText)
-
                     if purchases.isPro {
                         Label("Stag Pro unlocked", systemImage: "checkmark.seal.fill")
                     } else {
-                    VStack(spacing: 12) {
-                        Button {
-                            Task {
-                                await purchases.purchase(CosmeticOwnership.proProductID)
-                                if purchases.ownership.hasDirectPro { dismiss() }
-                            }
-                        } label: {
-                            HStack(spacing: 9) {
-                                if purchases.isPurchasing {
-                                    ProgressView().tint(appearance.buttonText)
-                                }
-                                Text(purchaseButtonTitle)
+                        VStack(spacing: 12) {
+                            Button { showingCollection = true } label: {
+                                Text("CHOOSE A BEETLE")
                                     .font(.system(size: 14, weight: .bold))
                                     .tracking(1)
+                                    .foregroundStyle(appearance.buttonText)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 52)
+                                    .background(appearance.accent, in: RoundedRectangle(cornerRadius: 14))
                             }
-                            .foregroundStyle(appearance.buttonText)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .background(appearance.accent, in: RoundedRectangle(cornerRadius: 14))
-                        }
-                        .disabled(purchases.busy || purchases.isPro || proProduct == nil)
 
-                        // Each row is 44 pt tall, so rows need no gap to stay easy to tap.
-                        VStack(spacing: 0) {
-                            if purchases.productLoadComplete && proProduct == nil {
-                                TextButton("Retry App Store Connection") {
-                                    Task { await purchases.refreshStoreState() }
+                            // Each row is 44 pt tall, so rows need no gap to stay easy to tap.
+                            VStack(spacing: 0) {
+                                TextButton("Not now") { dismiss() }
+                                    .font(.subheadline)
+                                    .foregroundStyle(appearance.text.opacity(0.58))
+
+                                TextButton("Restore Purchases") {
+                                    Task { await purchases.restorePurchases() }
                                 }
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(appearance.accentText)
-                            }
-
-                            TextButton("Not now") { dismiss() }
-                                .font(.subheadline)
+                                .font(.caption)
                                 .foregroundStyle(appearance.text.opacity(0.58))
-
-                            TextButton("Restore Purchase") {
-                                Task { await purchases.restorePurchases() }
+                                .disabled(purchases.busy)
                             }
-                            .font(.caption)
-                            .foregroundStyle(appearance.text.opacity(0.58))
                         }
-                    }
-
                     }
 
                     if let message = purchases.message {
@@ -386,7 +363,7 @@ struct StagProView: View {
                 .padding(.bottom, 28)
             }
         }
-        .sheet(isPresented: $showingCollection) {
+        .sheet(isPresented: $showingCollection, onDismiss: { if purchases.isPro { dismiss() } }) {
             NavigationStack {
                 CollectionView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
                     .toolbar {
@@ -397,18 +374,6 @@ struct StagProView: View {
             }
             .preferredColorScheme(.dark)
         }
-        .task {
-            await purchases.refreshStoreState()
-        }
-    }
-
-    private var proProduct: Product? { purchases.products[CosmeticOwnership.proProductID] }
-
-    private var purchaseButtonTitle: String {
-        if let price = proProduct?.displayPrice {
-            return "UNLOCK FOREVER — \(price)"
-        }
-        return purchases.isLoadingProducts ? "CONNECTING TO APP STORE…" : "CHECK AVAILABILITY"
     }
 
     private func benefit(_ text: String) -> some View {

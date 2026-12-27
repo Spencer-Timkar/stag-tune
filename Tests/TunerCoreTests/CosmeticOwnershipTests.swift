@@ -51,12 +51,18 @@ final class CosmeticOwnershipTests: XCTestCase {
     func testBuyButtonPromisesProOnlyWhenThatPurchaseUnlocksIt() {
         let none = CosmeticOwnership(verifiedIDs: [], claimed: nil)
         XCTAssertTrue(none.unlocksPro(buying: "beetle.jade"))
-        XCTAssertTrue(none.unlocksPro(buying: "stagpro"))
         XCTAssertFalse(none.unlocksPro(buying: "accessory.topHat"))
         let oneHat = CosmeticOwnership(verifiedIDs: ["accessory.topHat"], claimed: nil)
         XCTAssertTrue(oneHat.unlocksPro(buying: "accessory.cowboy"))
         XCTAssertFalse(oneHat.unlocksPro(buying: "accessory.topHat"))
         XCTAssertFalse(CosmeticOwnership(verifiedIDs: ["beetle.ember"], claimed: nil).unlocksPro(buying: "beetle.jade"))
+    }
+
+    func testStagProAloneIsNoLongerSoldButStillHonoured() {
+        XCTAssertFalse(CosmeticOwnership.forSaleIDs.contains(CosmeticOwnership.proProductID))
+        XCTAssertEqual(CosmeticOwnership.forSaleIDs.count, 6)
+        XCTAssertTrue(CosmeticOwnership.productIDs.contains(CosmeticOwnership.proProductID))
+        XCTAssertTrue(CosmeticOwnership(verifiedIDs: ["stagpro"], claimed: nil).isPro)
     }
 
     func testDirectProIncludesOneChosenBeetleAndNoHats() {
