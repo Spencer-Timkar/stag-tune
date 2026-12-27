@@ -249,16 +249,23 @@ private struct StatusReadout: View {
     let revealMicrophoneNotice: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(engine.status.uppercased())
                 .font(.system(size: 11, weight: .semibold, design: .default))
                 .tracking(2)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
                 .foregroundStyle(statusColor.opacity(0.9))
-            Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // Notes scroll through the middle of this row, so long messages wrap beside them.
+            Color.clear.frame(width: 76, height: 1)
             Text(centsLabel)
                 .font(.system(size: 17, weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .foregroundStyle(statusColor)
                 .contentTransition(.numericText())
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(height: 30)
         .padding(.horizontal, 24)
@@ -292,29 +299,41 @@ private struct TunerFooter: View {
     let referencePitch: Double
 
     var body: some View {
-        HStack {
-            HStack(spacing: 7) {
-                Image(systemName: "tuningfork")
-                    .font(.system(size: 11, weight: .medium))
-                Text("A = \(Int(referencePitch)) HZ")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+        GeometryReader { geometry in
+            // The beetle's body fills the middle 52% of the width here on every iPhone.
+            let column = geometry.size.width * 0.24 - Self.margin - 4
+            HStack(alignment: .lastTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Image(systemName: "tuningfork")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("A = \(Int(referencePitch)) HZ")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                }
+                .frame(width: column, alignment: .leading)
+                Spacer()
+                Group {
+                    if let frequency = engine.frequency {
+                        Text(String(format: "%.1f HZ", frequency))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    } else {
+                        Text("LISTENING")
+                            .font(.system(size: 11, weight: .medium, design: .default))
+                            .tracking(0.8)
+                    }
+                }
+                .frame(width: column, alignment: .trailing)
             }
-            Spacer()
-            if let frequency = engine.frequency {
-                Text(String(format: "%.1f HZ", frequency))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-            } else {
-                Text("LISTENING")
-                    .font(.system(size: 11, weight: .medium, design: .default))
-                    .tracking(0.8)
-            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, Self.margin)
+            .frame(maxHeight: .infinity)
         }
         .foregroundStyle(appearance.text.opacity(0.68))
-        .padding(.horizontal, 16)
         .frame(height: 42)
-        .padding(.horizontal, 18)
         .padding(.bottom, 7)
     }
+
+    private static let margin: CGFloat = 16
 }
 
 private struct MicrophoneAccessCard: View {
