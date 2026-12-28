@@ -25,16 +25,16 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                proStatus
-
                 Section {
                     NavigationLink {
                         CollectionView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            Label("Collection", systemImage: "square.grid.2x2")
-                            Text("\(appearance.beetle.name) · \(appearance.accessory?.name ?? "No hat")")
+                            Text("Collection").font(.headline)
+                            Text("Wearing \(appearance.beetle.name), \(appearance.accessory?.name ?? "no hat")")
                                 .font(.subheadline).foregroundStyle(.secondary)
+                            collectionPictures
+                                .padding(.vertical, 6)
                             if purchases.gift == .available && !Beetle.allCases.allSatisfy(purchases.ownership.owns) {
                                 Text("Choose your included beetle").foregroundStyle(appearance.accentText)
                             }
@@ -44,6 +44,19 @@ struct SettingsView: View {
                         .disabled(purchases.busy)
                     if purchases.isPurchasing { ProgressView() }
                     if let message = purchases.message { Text(message).font(.footnote) }
+                } footer: {
+                    if !purchases.isPro {
+                        Text("Any paid beetle or any two hats unlock Stag Pro tuning controls.")
+                    }
+                }
+
+                if purchases.isPro {
+                    Section {
+                        Label("Stag Pro unlocked", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(appearance.accentText)
+                    } footer: {
+                        Text("Adjust reference pitch, tuning tolerance, direction and notation.")
+                    }
                 }
 
                 Section("Reference pitch") {
@@ -138,40 +151,23 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
-    private var proStatus: some View {
-        if purchases.isPro {
-            Section {
-                Label("Stag Pro unlocked", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(appearance.accentText)
-            } footer: {
-                Text("Adjust reference pitch, tuning tolerance, direction and notation.")
-            }
-        } else {
-            Section {
-                Button {
-                    requestedFeature = nil
-                    showingPro = true
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("EXPLORE STAG PRO")
-                                .font(.caption.weight(.bold))
-                                .tracking(1.4)
-                            Text("More control. One purchase. Yours forever.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .foregroundStyle(.secondary)
-                    }
+    private var collectionPictures: some View {
+        let items: [CollectionView.Item] = [
+            .beetle(.jade), .beetle(.ember), .beetle(.glacier),
+            .accessory(.hat, .topHat), .accessory(.hat, .cowboy)
+        ]
+        return HStack(spacing: 8) {
+            ForEach(items, id: \.self) { item in
+                if let image = CollectionView.thumbnails[item] {
+                    Circle()
+                        .fill(appearance.text.opacity(0.06))
+                        .overlay(Circle().stroke(appearance.text.opacity(0.16)))
+                        .overlay { Image(uiImage: image).resizable().scaledToFit().padding(6) }
+                        .frame(maxWidth: 60)
                 }
-                .foregroundStyle(appearance.accentText)
-            } footer: {
-                Text("Any paid beetle or any two hats unlock Stag Pro tuning controls.")
             }
         }
+        .accessibilityHidden(true)
     }
 
     private func lockedSetting(_ title: String, value: String, feature: String) -> some View {
@@ -364,15 +360,7 @@ struct StagProView: View {
             }
         }
         .sheet(isPresented: $showingCollection, onDismiss: { if purchases.isPro { dismiss() } }) {
-            NavigationStack {
-                CollectionView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showingCollection = false }
-                        }
-                    }
-            }
-            .preferredColorScheme(.dark)
+            CollectionSheet(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
         }
     }
 

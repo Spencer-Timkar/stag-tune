@@ -35,10 +35,25 @@ struct TunerView: View {
     }
 
     @State private var showingSettings = false
-    @State private var showingSupportPrompt = false
-    @State private var showingLaunchPro = false
-    @State private var hasPresentedSupportPrompt = false
+    @State private var showingCollection = false
     @State private var microphoneNoticeDismissed = false
+    // View state lasts until the app is closed, so the silence notice shows once per session.
+    @State private var showingSilenceNotice = false
+    @State private var hasShownSilenceNotice = false
+    @AppStorage("collectionReleaseSeen") private var collectionReleaseSeen = 0
+
+    /// True while the tuner is on screen and listening but has not heard a note yet.
+    private var awaitingFirstNote: Bool {
+        engine.isListening && !engine.hasHeardNote && !hasShownSilenceNotice
+            && scenePhase == .active && !showingSettings && !showingCollection
+    }
+
+    /// What the player wears once they own something; until then, a look they could have.
+    private var bubblePortrait: StagAppearance {
+        let ownsItems = Beetle.allCases.contains { $0 != .classic && purchases.ownership.owns($0) }
+            || Accessory.allCases.contains(where: purchases.ownership.owns)
+        return ownsItems || appearance != .classic ? appearance : StagAppearance(beetle: .ember, accessory: .cowboy)
+    }
 
     private var configuration: TunerConfiguration {
         TunerConfiguration(
@@ -70,15 +85,7 @@ struct TunerView: View {
             .ignoresSafeArea(.container, edges: .vertical)
 
             VStack(spacing: 0) {
-                TunerHeaderBar(
-                    engine: engine,
-                    isPro: purchases.isPro,
-                    openSettings: { showingSettings = true },
-                    openPro: {
-                        showingSupportPrompt = false
-                        showingLaunchPro = true
-                    }
-                )
+                TunerHeaderBar(engine: engine, openSettings: { showingSettings = true })
                 StatusReadout(
                     engine: engine,
                     accidentalPreference: activeAccidentalPreference,
@@ -86,38 +93,50 @@ struct TunerView: View {
                 )
                 Spacer(minLength: 0)
                 if engine.microphoneDenied && !microphoneNoticeDismissed {
-                    MicrophoneAccessCard(openSettings: {
-                        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-                        UIApplication.shared.open(url)
-                    }, dismiss: { microphoneNoticeDismissed = true })
-                    .padding(.bottom, 16)
-                }
-                TunerFooter(engine: engine, referencePitch: activeReferencePitch)
-            }
-
-            if showingSupportPrompt && engine.microphonePermissionResolved && !engine.microphoneDenied {
-                LaunchProPrompt(
-                    openPro: {
-                        withAnimation(StagMotion.exit) {
-                            showingSupportPrompt = false
-                        }
-                        showingLaunchPro = true
-                    },
-                    dismiss: {
-                        withAnimation(StagMotion.exit) {
-                            showingSupportPrompt = false
+                    MicrophoneCard(
+                        icon: "mic.slash",
+                        title: "MICROPHONE IS OFF",
+                        message: "Enable microphone access to tune your instrument. Audio stays on this device."
+                    ) {
+                        Button("Not now") { microphoneNoticeDismissed = true }
+                            .foregroundStyle(appearance.text.opacity(0.7))
+                        Spacer()
+                        Button("Open Settings") {
+                            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                            UIApplication.shared.open(url)
                         }
                     }
+                } else if showingSilenceNotice {
+                    MicrophoneCard(
+                        icon: "mic.badge.xmark",
+                        title: "WE CAN’T HEAR YOU",
+                        message: Self.silenceMessage
+                    ) {
+                        Button {
+                            withAnimation(StagMotion.exit) { showingSilenceNotice = false }
+                        } label: {
+                            Text("Got it")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                    }
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+                TunerFooter(
+                    referencePitch: activeReferencePitch,
+                    bubble: CollectionBubble(
+                        portrait: bubblePortrait,
+                        hasNewItems: collectionReleaseSeen < CollectionView.release,
+                        showsLabel: collectionReleaseSeen == 0,
+                        open: { showingCollection = true }
+                    )
                 )
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                .zIndex(10)
             }
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             engine.update(configuration: configuration)
             if scenePhase == .active { engine.start() }
-            scheduleSupportPromptIfNeeded()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -128,24 +147,23 @@ struct TunerView: View {
         .onChange(of: accidentalPreference) { _, _ in engine.update(configuration: configuration) }
         .onChange(of: hapticsEnabled) { _, _ in engine.update(configuration: configuration) }
         .onChange(of: reverseDirection) { _, _ in engine.update(configuration: configuration) }
-        .onChange(of: engine.microphonePermissionResolved) { _, resolved in
-            if resolved { scheduleSupportPromptIfNeeded() }
+        .task(id: awaitingFirstNote) {
+            guard awaitingFirstNote else { return }
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            hasShownSilenceNotice = true
+            withAnimation(StagMotion.enter) { showingSilenceNotice = true }
+            AccessibilityNotification.Announcement("We can’t hear you. \(Self.silenceMessage)").post()
+        }
+        .onChange(of: engine.hasHeardNote) { _, _ in
+            withAnimation(StagMotion.exit) { showingSilenceNotice = false }
         }
         .onChange(of: appearance, initial: true) { _, shown in
             guard purchases.entitlementCheckComplete else { return }
             displayedBeetle = shown.beetle.rawValue
             displayedAccessory = shown.accessory?.rawValue ?? ""
         }
-        .onChange(of: purchases.entitlementCheckComplete) { _, complete in
-            if complete { scheduleSupportPromptIfNeeded() }
-        }
-        .onChange(of: purchases.awaitingPurchases) { _, awaiting in
-            if !awaiting { scheduleSupportPromptIfNeeded() }
-        }
-        .onChange(of: purchases.isPro) { _, isPro in
-            if isPro { showingSupportPrompt = false }
-            engine.update(configuration: configuration)
-        }
+        .onChange(of: purchases.isPro) { _, _ in engine.update(configuration: configuration) }
         .onChange(of: scenePhase, initial: true) { previous, phase in
             guard phase == .active else { return }
             if previous != phase { engine.start() }
@@ -162,30 +180,14 @@ struct TunerView: View {
                 reverseDirection: $reverseDirection
             )
         }
-        .sheet(isPresented: $showingLaunchPro) {
-            StagProView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory, requestedFeature: nil)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showingCollection) {
+            CollectionSheet(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
         }
         .environment(\.stagAppearance, appearance)
         .tint(appearance.accentText)
     }
 
-    private func scheduleSupportPromptIfNeeded() {
-        guard purchases.entitlementCheckComplete,
-              !purchases.awaitingPurchases,
-              !purchases.isPro,
-              !hasPresentedSupportPrompt else { return }
-        hasPresentedSupportPrompt = true
-
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1_200))
-            guard !purchases.isPro else { return }
-            withAnimation(StagMotion.enter) {
-                showingSupportPrompt = true
-            }
-        }
-    }
+    private static let silenceMessage = "Check that nothing is covering your iPhone’s microphone, then play a note close to it."
 }
 
 /// The header, status line, and footer read the engine themselves, so a new pitch
@@ -193,9 +195,7 @@ struct TunerView: View {
 private struct TunerHeaderBar: View {
     @Environment(\.stagAppearance) private var appearance
     let engine: TunerEngine
-    let isPro: Bool
     let openSettings: () -> Void
-    let openPro: () -> Void
 
     var body: some View {
         let isTuned = engine.isTuned
@@ -211,22 +211,6 @@ private struct TunerHeaderBar: View {
                 .foregroundStyle(appearance.text.opacity(0.65))
             }
             Spacer()
-            if !isPro {
-                Button(action: openPro) {
-                    Text("PRO")
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(1.4)
-                        .foregroundStyle(appearance.accentText)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(appearance.accent.opacity(0.1), in: Capsule())
-                        .overlay(Capsule().stroke(appearance.accent.opacity(0.4), lineWidth: 1))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Upgrade to Stag Pro")
-                .padding(.trailing, 8)
-            }
             Button(action: openSettings) {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 19, weight: .medium))
@@ -265,6 +249,15 @@ private struct StatusReadout: View {
                 .minimumScaleFactor(0.8)
                 .foregroundStyle(statusColor)
                 .contentTransition(.numericText())
+                .overlay(alignment: .bottomTrailing) {
+                    if let frequency = engine.frequency {
+                        Text(String(format: "%.1f HZ", frequency))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(appearance.text.opacity(0.68))
+                            .fixedSize()
+                            .offset(y: 16)
+                    }
+                }
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(height: 30)
@@ -289,85 +282,73 @@ private struct StatusReadout: View {
     private var accessibilityReading: String {
         guard let midi = engine.midiNote, let cents = engine.cents else { return engine.status }
         let direction = engine.isTuned ? "in tune" : (cents > 0 ? "sharp" : "flat")
-        return "\(NoteNaming.name(for: midi, preference: accidentalPreference)), \(String(format: "%.1f", abs(cents))) cents \(direction)"
+        let hertz = engine.frequency.map { String(format: ", %.1f hertz", $0) } ?? ""
+        return "\(NoteNaming.name(for: midi, preference: accidentalPreference)), \(String(format: "%.1f", abs(cents))) cents \(direction)\(hertz)"
     }
 }
 
 private struct TunerFooter: View {
     @Environment(\.stagAppearance) private var appearance
-    let engine: TunerEngine
     let referencePitch: Double
+    let bubble: CollectionBubble
 
     var body: some View {
         GeometryReader { geometry in
             // The beetle's body fills the middle 52% of the width here on every iPhone.
             let column = geometry.size.width * 0.24 - Self.margin - 4
-            HStack(alignment: .lastTextBaseline) {
+            HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {
                     Image(systemName: "tuningfork")
                         .font(.system(size: 11, weight: .medium))
                     Text("A = \(Int(referencePitch)) HZ")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(appearance.text.opacity(0.68))
                 .frame(width: column, alignment: .leading)
+                .padding(.bottom, 5)
                 Spacer()
-                Group {
-                    if let frequency = engine.frequency {
-                        Text(String(format: "%.1f HZ", frequency))
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    } else {
-                        Text("LISTENING")
-                            .font(.system(size: 11, weight: .medium, design: .default))
-                            .tracking(0.8)
-                    }
-                }
-                .frame(width: column, alignment: .trailing)
+                bubble
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
             .padding(.horizontal, Self.margin)
-            .frame(maxHeight: .infinity)
         }
-        .foregroundStyle(appearance.text.opacity(0.68))
-        .frame(height: 42)
-        .padding(.bottom, 7)
+        .frame(height: CollectionBubble.size)
+        .padding(.bottom, 9)
     }
 
     private static let margin: CGFloat = 16
 }
 
-private struct MicrophoneAccessCard: View {
+private struct MicrophoneCard<Actions: View>: View {
     @Environment(\.stagAppearance) private var appearance
-    let openSettings: () -> Void
-    let dismiss: () -> Void
+    let icon: String
+    let title: String
+    let message: String
+    @ViewBuilder let actions: Actions
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "mic.slash")
+            Image(systemName: icon)
                 .font(.system(size: 24, weight: .light))
                 .foregroundStyle(appearance.accentText)
 
             VStack(spacing: 7) {
-                Text("MICROPHONE IS OFF")
+                Text(title)
                     .font(.system(size: 12, weight: .bold))
                     .tracking(1.5)
                     .foregroundStyle(appearance.text)
-                Text("Enable microphone access to tune your instrument. Audio stays on this device.")
+                Text(message)
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(appearance.text.opacity(0.68))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
-                Button("Not now", action: dismiss)
-                    .foregroundStyle(appearance.text.opacity(0.7))
-                Spacer()
-                Button("Open Settings", action: openSettings)
-                    .foregroundStyle(appearance.accentText)
-            }
-            .font(.footnote.weight(.semibold))
-            .frame(minHeight: 44)
+            HStack { actions }
+                .foregroundStyle(appearance.accentText)
+                .font(.footnote.weight(.semibold))
+                .frame(minHeight: 44)
         }
         .padding(22)
         .frame(maxWidth: 320)
@@ -378,86 +359,8 @@ private struct MicrophoneAccessCard: View {
         )
         .shadow(color: appearance.background.opacity(0.65), radius: 30, y: 12)
         .padding(.horizontal, 26)
-    }
-}
-
-private struct LaunchProPrompt: View {
-    @Environment(\.stagAppearance) private var appearance
-    let openPro: () -> Void
-    let dismiss: () -> Void
-    @State private var dragOffset: CGFloat = 0
-
-    var body: some View {
-        VStack {
-            Spacer()
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("LOVE THE APP?")
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(1.6)
-                        .foregroundStyle(appearance.text)
-                    Text("Support Stag with a new beetle and unlock Stag Pro.")
-                        .font(.footnote)
-                        .foregroundStyle(appearance.text.opacity(0.65))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 4)
-
-                Button(action: openPro) {
-                    Text("STAG PRO")
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(appearance.accentText)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 9)
-                        .background(appearance.accent.opacity(0.13), in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-
-                Button(action: dismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(appearance.text.opacity(0.68))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Dismiss")
-            }
-            .padding(.leading, 15)
-            .padding(.trailing, 2)
-            .padding(.vertical, 12)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(appearance.accent.opacity(0.2), lineWidth: 1)
-            )
-            .padding(.horizontal, 16)
-            .padding(.bottom, 48)
-            .offset(y: dragOffset)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 8)
-                    .onChanged { value in
-                        let height = value.translation.height
-                        // Upward drags meet rising resistance instead of a hard stop.
-                        dragOffset = height >= 0 ? height : height / (1 - height / 60)
-                    }
-                    .onEnded { value in
-                        if value.translation.height > 36 || value.predictedEndTranslation.height > 80 {
-                            dismiss()
-                        } else {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                dragOffset = 0
-                            }
-                        }
-                    }
-            )
-            .accessibilityAction(named: "Dismiss") {
-                dismiss()
-            }
-        }
+        // Clears the label above the Collection bubble.
+        .padding(.bottom, 30)
     }
 }
 

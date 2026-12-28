@@ -3,6 +3,28 @@ import SwiftUI
 import TunerCore
 import UIKit
 
+/// The Collection as its own sheet, for screens outside a navigation stack.
+struct CollectionSheet: View {
+    @Environment(\.stagAppearance) private var appearance
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var purchases: PurchaseManager
+    @Binding var equippedBeetle: String
+    @Binding var equippedAccessory: String
+
+    var body: some View {
+        NavigationStack {
+            CollectionView(purchases: purchases, equippedBeetle: $equippedBeetle, equippedAccessory: $equippedAccessory)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+        .tint(appearance.accentText)
+        .preferredColorScheme(.dark)
+    }
+}
+
 /// Beetle-first wardrobe: the live beetle fills the top of the screen, and a
 /// curved dial of items underneath previews whichever item is centred.
 struct CollectionView: View {
@@ -20,6 +42,10 @@ struct CollectionView: View {
     @State private var confirmation: Beetle?
     @State private var initialized = false
     @State private var equips = 0
+
+    /// Raise this when new items ship, so the tuner's bubble marks them as new once.
+    static let release = 1
+    @AppStorage("collectionReleaseSeen") private var releaseSeen = 0
 
     private static let medallion: CGFloat = 80
 
@@ -80,7 +106,7 @@ struct CollectionView: View {
         }
     }
 
-    private static let thumbnails: [Item: UIImage] = Dictionary(uniqueKeysWithValues: Category.all.flatMap(\.items).compactMap { item in
+    static let thumbnails: [Item: UIImage] = Dictionary(uniqueKeysWithValues: Category.all.flatMap(\.items).compactMap { item in
         guard let asset = item.asset,
               let path = Bundle.main.path(forResource: asset + "-thumb", ofType: "png"),
               let image = UIImage(contentsOfFile: path) else { return nil }
@@ -124,6 +150,7 @@ struct CollectionView: View {
         .navigationTitle("Collection")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            releaseSeen = Self.release
             guard !initialized else { return }
             initialized = true
             beetle = equipped.beetle

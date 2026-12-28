@@ -4,6 +4,8 @@ import TunerCore
 struct BottomStagGuide: View {
     @Environment(\.stagAppearance) private var appearance
     let tuned: Bool
+    /// Draws small copies of the layers, prepared off the main thread so they never delay launch.
+    var miniature = false
     @State private var photos: BeetlePhotos?
 
     var body: some View {
@@ -11,19 +13,19 @@ struct BottomStagGuide: View {
             .overlay {
                 // Each prepared set is internally coherent; keep the last one until the next
                 // is ready. The first set loads synchronously so the beetle is never missing.
-                if let shown = photos ?? PhotoCache.shared.prepare(appearance) {
+                if let shown = photos ?? (miniature ? nil : PhotoCache.shared.prepare(appearance)) {
                     StagArtwork(photos: shown, tuned: tuned)
                 }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .task(id: appearance) { [appearance] in
-                if photos == nil {
+            .task(id: appearance) { [appearance, miniature] in
+                if photos == nil, !miniature {
                     photos = PhotoCache.shared.prepare(appearance)
                     return
                 }
-                let result = await Task.detached(priority: .userInitiated) {
-                    PhotoCache.shared.prepare(appearance)
+                let result = await Task.detached(priority: miniature ? .utility : .userInitiated) {
+                    PhotoCache.shared.prepare(appearance, miniature: miniature)
                 }.value
                 guard !Task.isCancelled else { return }
                 photos = result
@@ -47,8 +49,10 @@ private struct StagArtwork: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
-                glow(size: geometry.size)
-                    .opacity(tuned ? 1 : 0)
+                if let glow = photos.glow {
+                    self.glow(glow, size: geometry.size)
+                        .opacity(tuned ? 1 : 0)
+                }
 
                 ZStack {
                     photographicMandible(mirrored: false, size: geometry.size)
@@ -96,8 +100,8 @@ private struct StagArtwork: View {
 
     /// The glow photograph is a faint violet haze; rotating its hue keeps that
     /// softness and alpha for every beetle instead of flooding it with the accent.
-    private func glow(size: CGSize) -> some View {
-        Image(uiImage: photos.glow)
+    private func glow(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image)
             .resizable()
             .scaledToFill()
             .frame(width: size.width, height: size.height)
@@ -113,6 +117,61 @@ private struct StagArtwork: View {
             .frame(width: size.width, height: size.height)
             .clipped()
             .scaleEffect(x: mirrored ? -1 : 1, y: 1)
+    }
+}
+
+/// The tuner's way into the Collection: a small portrait beside the beetle's body.
+struct CollectionBubble: View {
+    @Environment(\.stagAppearance) private var appearance
+    let portrait: StagAppearance
+    let hasNewItems: Bool
+    let showsLabel: Bool
+    let open: () -> Void
+
+    static let size: CGFloat = 56
+    /// The portrait is the tuner's own artwork, laid out on this canvas and scaled down.
+    private static let canvas = CGSize(width: 402, height: 874)
+    private static let scale: CGFloat = 0.1145
+    /// Canvas distance from its centre down to the middle of the jaws and head.
+    private static let focus: CGFloat = 187
+
+    var body: some View {
+        Button(action: open) {
+            BottomStagGuide(tuned: false, miniature: true)
+                .environment(\.stagAppearance, portrait)
+                .frame(width: Self.canvas.width, height: Self.canvas.height)
+                .scaleEffect(Self.scale)
+                .offset(y: -Self.focus * Self.scale)
+                .frame(width: Self.size, height: Self.size)
+                .background(portrait.middle)
+                .background(appearance.text.opacity(0.08))
+                .clipShape(Circle())
+                .overlay(Circle().stroke(appearance.text.opacity(0.24)))
+                .overlay(alignment: .topTrailing) {
+                    if hasNewItems {
+                        Circle()
+                            .fill(appearance.text)
+                            .frame(width: 12, height: 12)
+                            .padding(3)
+                            .background(appearance.background, in: Circle())
+                            .offset(x: 3, y: -3)
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if showsLabel {
+                        Text("Collection")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(appearance.text.opacity(0.8))
+                            .fixedSize()
+                            .offset(y: -23)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScaleButtonStyle())
+        .accessibilityLabel("Collection")
+        .accessibilityValue(hasNewItems ? "New items" : "")
+        .accessibilityHint("Opens beetles and hats")
     }
 }
 
@@ -153,7 +212,7 @@ private struct BeetlePhotos: Sendable {
     let appearance: StagAppearance
     let body: UIImage
     let mandible: UIImage
-    let glow: UIImage
+    let glow: UIImage?
     let hat: UIImage?
 }
 
@@ -165,30 +224,35 @@ private final class PhotoCache: @unchecked Sendable {
 
     init() { images.totalCostLimit = 32 * 1024 * 1024 }
 
-    func prepare(_ appearance: StagAppearance) -> BeetlePhotos? {
+    /// Miniatures are always shown untuned, so they skip the glow.
+    func prepare(_ appearance: StagAppearance, miniature: Bool = false) -> BeetlePhotos? {
         let id = appearance.beetle.rawValue
         let custom = appearance.beetle != .classic
         // Decode the layers side by side; the first frame waits for all of them.
         let layers = (custom ? [id + "-body", id + "-jaw"] : ["StagBody-v2", "StagMandible-v2"])
-            + ["StagGlow"] + (appearance.accessory.map { [$0.rawValue + "-accessory"] } ?? [])
-        DispatchQueue.concurrentPerform(iterations: layers.count) { _ = image(layers[$0]) }
-        let body = custom ? image(id + "-body") : nil
-        let jaw = custom ? image(id + "-jaw") : nil
+            + (miniature ? [] : ["StagGlow"]) + (appearance.accessory.map { [$0.rawValue + "-accessory"] } ?? [])
+        DispatchQueue.concurrentPerform(iterations: layers.count) { _ = image(layers[$0], miniature: miniature) }
+        let body = custom ? image(id + "-body", miniature: miniature) : nil
+        let jaw = custom ? image(id + "-jaw", miniature: miniature) : nil
         let complete = body != nil && jaw != nil
-        guard let body = complete ? body : image("StagBody-v2"),
-              let jaw = complete ? jaw : image("StagMandible-v2"),
-              let glow = image("StagGlow") else { return nil }
-        let hat = appearance.accessory.flatMap { image($0.rawValue + "-accessory") }
+        guard let body = complete ? body : image("StagBody-v2", miniature: miniature),
+              let jaw = complete ? jaw : image("StagMandible-v2", miniature: miniature) else { return nil }
+        let glow = miniature ? nil : image("StagGlow", miniature: false)
+        if !miniature, glow == nil { return nil }
+        let hat = appearance.accessory.flatMap { image($0.rawValue + "-accessory", miniature: miniature) }
         return BeetlePhotos(appearance: appearance, body: body, mandible: jaw, glow: glow, hat: hat)
     }
 
-    private func image(_ name: String) -> UIImage? {
-        if let cached = images.object(forKey: name as NSString) { return cached }
+    private func image(_ name: String, miniature: Bool) -> UIImage? {
+        let key = (miniature ? name + "-mini" : name) as NSString
+        if let cached = images.object(forKey: key) { return cached }
         guard let path = Bundle.main.path(forResource: name, ofType: "png"),
               let original = UIImage(contentsOfFile: path) else { return nil }
-        let image = original.preparingForDisplay() ?? original
+        let image = (miniature
+            ? original.preparingThumbnail(of: CGSize(width: original.size.width / 4, height: original.size.height / 4))
+            : original.preparingForDisplay()) ?? original
         if let bitmap = image.cgImage {
-            images.setObject(image, forKey: name as NSString, cost: bitmap.bytesPerRow * bitmap.height)
+            images.setObject(image, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
         }
         return image
     }

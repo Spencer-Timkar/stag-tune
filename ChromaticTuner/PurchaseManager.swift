@@ -10,7 +10,7 @@ final class PurchaseManager: ObservableObject {
     @Published private(set) var gift: GiftState = .ineligible
     @Published private(set) var entitlementCheckComplete = false
     /// Purchases verified before are missing without a refund, so StoreKit may still be starting.
-    @Published private(set) var awaitingPurchases = false
+    private var awaitingPurchases = false
     @Published private(set) var isLoadingProducts = false
     @Published private(set) var productLoadComplete = false
     @Published private(set) var isPurchasing = false
