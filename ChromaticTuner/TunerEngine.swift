@@ -72,7 +72,10 @@ final class TunerEngine {
     private(set) var status = "Play a note"
     private(set) var isTuned = false
     private(set) var microphoneDenied = false
-    private(set) var microphonePermissionResolved = false
+    /// The microphone is running, so silence means nothing is being picked up.
+    private(set) var isListening = false
+    /// A note has reached the screen since the app opened.
+    private(set) var hasHeardNote = false
 
     @ObservationIgnored var configuration = TunerConfiguration()
 
@@ -132,21 +135,18 @@ final class TunerEngine {
         // CoreSimulator's inputNode can abort with an audio RPC deadlock even
         // when AVAudioSession reports an input. Do not initialize simulator I/O.
         clearReading(status: "Use iPhone for microphone")
-        microphonePermissionResolved = true
         return
         #else
         guard !isStarting, audioEngine?.isRunning != true else { return }
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
-            microphonePermissionResolved = true
             configureAndStartAudio()
             return
         case .denied:
             clearReading(status: "Microphone is off", denied: true)
-            microphonePermissionResolved = true
             return
         case .undetermined:
-            microphonePermissionResolved = false
+            break
         @unknown default:
             return
         }
@@ -159,7 +159,6 @@ final class TunerEngine {
                 guard self.shouldBeRunning else { return }
                 if granted { self.configureAndStartAudio() }
                 else { self.clearReading(status: "Microphone is off", denied: true) }
-                self.microphonePermissionResolved = true
             }
         }
         #endif
@@ -168,6 +167,7 @@ final class TunerEngine {
     func stop() {
         shouldBeRunning = false
         isStarting = false
+        isListening = false
         analysisGeneration += 1
         fadeTimer?.invalidate()
         hapticTask?.cancel()
@@ -200,6 +200,7 @@ final class TunerEngine {
     private func configureAndStartAudio() {
         guard shouldBeRunning, !isStarting, audioEngine?.isRunning != true else { return }
         isStarting = true
+        isListening = false
         analysisGeneration += 1
         let generation = analysisGeneration
         // Session activation can block on the hardware route. Serialize it with
@@ -285,6 +286,7 @@ final class TunerEngine {
             inputTapInstalled = true
             audioEngine.prepare()
             try audioEngine.start()
+            isListening = true
             startFadeTimer()
         } catch {
             removeInputTapIfNeeded()
@@ -327,6 +329,7 @@ final class TunerEngine {
         frequency = configuration.referencePitch * pow(2, (smoothedMIDINote - 69) / 12)
         cents = deviation
         midiNote = nearestNote
+        if !hasHeardNote { hasHeardNote = true }
         status = tuned ? "In tune" : (deviation > 0 ? "Sharp" : "Flat")
         isTuned = tuned
 
@@ -389,6 +392,7 @@ final class TunerEngine {
         guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
         if type == .began {
+            isListening = false
             status = "Listening paused"
         } else {
             restartForRouteChange()
