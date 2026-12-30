@@ -38,6 +38,7 @@
 		E10000000000000000000022 /* StagArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000022 /* StagArtwork.swift */; };
 		E10000000000000000000020 /* ProGiftStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000020 /* ProGiftStore.swift */; };
 		A10000000000000000000011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* Assets.xcassets */; };
+		E10000000000000000000040 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E20000000000000000000040 /* PrivacyInfo.xcprivacy */; };
 		C10000000000000000000001 /* TunerCore in Frameworks */ = {isa = PBXBuildFile; productRef = C20000000000000000000001 /* TunerCore */; };
 /* End PBXBuildFile section */
 
@@ -75,6 +76,7 @@
 		E20000000000000000000022 /* StagArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StagArtwork.swift; sourceTree = "<group>"; };
 		E20000000000000000000020 /* ProGiftStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProGiftStore.swift; sourceTree = "<group>"; };
 		A20000000000000000000013 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		E20000000000000000000040 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -141,6 +143,7 @@
 				E20000000000000000000022 /* StagArtwork.swift */,
 				E20000000000000000000020 /* ProGiftStore.swift */,
 				A20000000000000000000013 /* Assets.xcassets */,
+				E20000000000000000000040 /* PrivacyInfo.xcprivacy */,
 			);
 			path = ChromaticTuner;
 			sourceTree = "<group>";
@@ -243,6 +246,7 @@
 				E10000000000000000000015 /* Resources/beanie-accessory.png in Resources */,
 				E10000000000000000000016 /* Resources/beanie-thumb.png in Resources */,
 				A10000000000000000000011 /* Assets.xcassets in Resources */,
+				E10000000000000000000040 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

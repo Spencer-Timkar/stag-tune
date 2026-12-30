@@ -195,7 +195,7 @@ struct SettingsView: View {
 
 private struct PrivacyPolicyView: View {
     @Environment(\.stagAppearance) private var appearance
-    private let onlinePolicyURL = URL(string: "https://spencer-timkar.github.io/stag-tune/privacy.html")!
+    private let onlinePolicyURL = URL(string: "https://github.com/Spencer-Timkar/stag-tune/blob/main/docs/privacy.md")!
 
     var body: some View {
         ScrollView {
